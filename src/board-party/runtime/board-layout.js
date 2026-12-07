@@ -1,6 +1,4 @@
-/* BOARD PARTY v7: graph-only adapter. Original dice, items, camera and
- * v6 authored tile types stay unchanged. New tiles retain their v7 draft
- * types until the owner reviews them. Do not import offline art into logic. */
+/* Assemble the playable Winter Expedition from the base board and island design. */
 (()=>{
 'use strict';
 const Base=window.BoardMap,D=window.BOARD_DESIGN;
@@ -8,6 +6,7 @@ if(!Base||!D)throw Error('BOARD v7: load board-map and design before adapter');
 const BOARD_ID='winter-expedition',copy=x=>JSON.parse(JSON.stringify(x));
 const BASE_NODES=213,EXTRA_NODES=146,ISLANDS=17,BRIDGES=20;
 const original=Base.create(0),oldIds=new Set(Object.keys(original.nodes));
+const effectsByType=new Map(Object.values(original.nodes).map(n=>[n.type,n.effects]));
 if(oldIds.size!==BASE_NODES||D.newNodes.length!==EXTRA_NODES||
  D.islands.length!==ISLANDS||D.bridges.length!==BRIDGES)
  throw Error('BOARD v7 input count mismatch');
@@ -185,6 +184,12 @@ function remodelDesign(){
  for(const id of normals){const n=find(id);if(n)n.type='movement';}
  for(const id of ['g2']){const n=find(id);if(n)n.type='lucky';}
  const risky=find('ws9_1');if(risky)risky.type='danger';
+ // The fast Workshop viaduct keeps its two hazards and one star. The
+ // Harbor detour earns the other star beyond its sword court. Break up the
+ // consecutive stars at Floe C and give both long island tours a rest stop.
+ for(const [id,type] of Object.entries({
+  xmw_7:'movement',h4:'lucky',xacb_1:'movement',s5:'healing',m4:'healing'
+ }))find(id).type=type;
  // Keep the precompiled v7 art segments faithful to the new route graph.
  const existingPaths=new Set([
   ...D.oldNodes.flatMap(n=>n.nextNodes.map(to=>n.id+'>'+to)),
@@ -208,18 +213,6 @@ function remodelDesign(){
    const a=D.allNodePositions[e.from_],b=D.allNodePositions[e.to];
    if(a&&b){e.x1=a.x;e.y1=a.y;e.x2=b.x;e.y2=b.y;}
   }
- }
- // Former crossover decks cannot be kept at stale world coordinates.
- if(Array.isArray(D.overpasses)){
-  D.overpasses.length=0;
-  // The original village->castle main road and the elevated Gingerbread
-  // bridge have one deliberate grade-separated crossing. Mark the upper
-  // viaduct visually so players cannot mistake it for a walking junction.
-  D.overpasses.push({x:5270,y:4821,upper:'n134>n135',crossesOld:true});
-  const glacierEnd=D.allNodePositions.xgl_6,gingerEntry=D.allNodePositions.g4;
-  D.overpasses.push({x:Math.round((glacierEnd.x+gingerEntry.x)/2),
-   y:Math.round((glacierEnd.y+gingerEntry.y)/2),
-   upper:'xgl_6>g4',crossesOld:false});
  }
 }
 remodelDesign();
@@ -333,7 +326,6 @@ function reduceGraphDesign(){
  for(const collection of ['allPathSegments','existingRoadSegments','existingBridgeSegments'])
   D[collection]=D[collection].filter(e=>allowedPath(e.from_,e.to));
  for(const id of [...deleteSet,...orphaned])delete D.allNodePositions[id];
- D.overpasses=D.overpasses.filter(o=>edgeKeys.has(o.upper));
  const report={removedExplicit:explicit,removedOrphans:orphaned,
   baselineNodes:all.size,baselineEdges:[...all.values()].reduce((s,v)=>s+v.length,0),
   nodes:keep.size,edges:edgeKeys.size,missingPrefixes:removedPrefixes.filter(p=>
@@ -424,8 +416,8 @@ function rebalanceGraph(){
  // and approach the glacier from the outer shore. These are fixed world
  // coordinates: no physics-time relaxation or seed-dependent drift.
  const clearWaypoints={
-  xmin_1:[2320,1540],xmin_2:[3090,1520],
-  xmout_1:[3370,1110],xmout_2:[3080,1820],
+  xmin_1:[2320,1620],xmin_2:[3090,1610],
+  xmout_1:[3370,1110],xmout_2:[3110,1920],
   xacb_3:[7050,2920]
  };
  for(const [id,xy] of Object.entries(clearWaypoints)){
@@ -488,15 +480,6 @@ function rebalanceGraph(){
   flush();
  }
  D.roads=roads;
- D.overpasses=D.overpasses.filter(o=>actual.has(o.upper));
- // The only two additional geometric crossovers are the arched Workshop
- // viaduct passing ABOVE the inbound/outbound Meadow connector routes.
- // They do not create graph junctions, dice moves, or tile connections.
- for(const [x,y,upper] of [[2902,1524,'xmw_2>xmw_3'],
-  [2974,1850,'xmw_4>xmw_5']]){
-  if(!actual.has(upper))throw Error('V10 overpass lost its upper deck '+upper);
-  D.overpasses.push({x,y,upper,crossesOld:false});
- }
  // Decoration collision clearance uses the same 88-unit road/bridge deck
  // and 44-unit tile radius as the renderer and manual-walking physics.
  D.isDecorationSpotClear=(x,y,r=25,pad=14)=>{
@@ -525,7 +508,8 @@ const GRAPH_REPORT=rebalanceGraph();
 function applyFinalBridgeClearance(){
  const fixes={
   xba_1:[6710,2300],xba_2:[6580,2200],xba_5:[6050,1970],
-  xgl_6:[5945,5267],xmw_1:[2872,1400],xmw_4:[2958,1823],
+  xgl_6:[5945,5267],xmw_1:[2872,1400],xmw_3:[2934,1710],
+  xmw_4:[2958,1840],xmw_5:[3004,2040],xmw_6:[3039,2160],
   xmw_8:[3230,2430],xwf_1:[3825,2538],xwla_1:[3881,2727]
  };
  const byId=new Map(D.newNodes.map(n=>[n.id,n]));
@@ -541,12 +525,16 @@ function applyFinalBridgeClearance(){
    if(a&&b){edge.x1=a.x;edge.y1=a.y;edge.x2=b.x;edge.y2=b.y;}
   }
  }
- for(const marker of D.overpasses){
-  if(marker.upper!=='xgl_6>g4')continue;
-  const a=D.allNodePositions.xgl_6,b=D.allNodePositions.g4;
-  marker.x=Math.round((a.x+b.x)/2);
-  marker.y=Math.round((a.y+b.y)/2);
- }
+ // Anchor elevated decks to the actual intersections after moving pads.
+ // Only these two pairs cross in the final graph.
+ D.overpasses=[['xmw_2','xmw_3','xmin_1','xmin_2'],['xmw_4','xmw_5','xmout_2','n56']]
+  .map(([from,to,underFrom,underTo])=>{
+   const [a,b,c,d]=[from,to,underFrom,underTo].map(id=>D.allNodePositions[id]);
+   const dx=b.x-a.x,dy=b.y-a.y,vx=d.x-c.x,vy=d.y-c.y,det=dx*vy-dy*vx;
+   const t=((c.x-a.x)*vy-(c.y-a.y)*vx)/det,u=((c.x-a.x)*dy-(c.y-a.y)*dx)/det;
+   if(!(t>0&&t<1&&u>0&&u<1))throw Error('Missing Winter Expedition crossing at '+from);
+   return {x:a.x+t*dx,y:a.y+t*dy,upper:from+'>'+to,lower:underFrom+'>'+underTo,crossesOld:false};
+  });
 }
 applyFinalBridgeClearance();
 
@@ -587,7 +575,7 @@ function create(seed=Date.now()){
  for(const n of D.newNodes){
   const v={id:n.id,position:copy(n.position),type:n.type,
    nextNodes:[...n.nextNodes],previousNodes:[],islandId:n.islandId||null,
-   bridgeId:n.bridgeId||null,progress:0,remainingSteps:0,longestRemainingSteps:0,effects:{hp:0}};
+   bridgeId:n.bridgeId||null,progress:0,remainingSteps:0,longestRemainingSteps:0,effects:{...effectsByType.get(n.type)}};
   m.nodes[v.id]=v;
   if(v.islandId){
    const region=regions.get(v.islandId);if(!region)throw Error('Unknown island '+v.islandId);
@@ -619,17 +607,7 @@ function create(seed=Date.now()){
  // Base v6 nodes remain fixed; every remodeled v7 tile uses the same
  // coordinates in the canvas design and in the authoritative graph.
  applySwordCourts(m);
- // Backward BFS is finite even for intentionally directed v7 loops.
- const dist=new Map([[m.finishId,0]]),queue=[m.finishId];
- for(let i=0;i<queue.length;i++){
-  const n=m.nodes[queue[i]],d=dist.get(n.id);
-  for(const id of n.previousNodes)if(!dist.has(id)){dist.set(id,d+1);queue.push(id);}
- }
- for(const n of Object.values(m.nodes)){
-  const d=dist.get(n.id);if(d==null)throw Error('No finish path from '+n.id);
-  n.remainingSteps=d;n.longestRemainingSteps=d;
-  if(seen.has(n.id))n.progress=Math.max(0,Base.MAIN_LENGTH-d);
- }
+ setRouteDistances(m);
  const resolver=window.BoardBranchNaming;
  if(resolver?.fromGraph){
   const labels=resolver.fromGraph(m);
@@ -642,6 +620,26 @@ function create(seed=Date.now()){
   for(const entry of m.idMigration)m.nodes[entry.internalId].pathId=entry.displayId;
  }
  return m;
+}
+function setRouteDistances(m){
+ // Process a fork after all its exits. Each legal step on this one-way
+ // expedition leads toward the finish, including the longer island tours.
+ const nodes=Object.values(m.nodes),exitsLeft=new Map(nodes.map(n=>[n.id,n.nextNodes.length]));
+ const finish=m.nodes[m.finishId],queue=[finish];
+ finish.remainingSteps=0;finish.longestRemainingSteps=0;
+ for(let i=0;i<queue.length;i++){
+  for(const id of queue[i].previousNodes){
+   const left=exitsLeft.get(id)-1;exitsLeft.set(id,left);
+   if(left)continue;
+   const n=m.nodes[id],exits=n.nextNodes.map(next=>m.nodes[next]);
+   n.remainingSteps=1+Math.min(...exits.map(q=>q.remainingSteps));
+   n.longestRemainingSteps=1+Math.max(...exits.map(q=>q.longestRemainingSteps));
+   queue.push(n);
+  }
+ }
+ if(queue.length!==nodes.length)throw Error('Winter Expedition route does not lead to FINISH');
+ const total=m.nodes[m.startId].longestRemainingSteps;
+ for(const n of nodes)n.progress=Math.round((total-n.longestRemainingSteps)*m.length*100/total)/100;
 }
 function assertCompatible(map){
  if(map?.id!==BOARD_ID)throw Error('Incompatible BOARD PARTY map '+(map?.id||'missing')+'; start a new game ('+BOARD_ID+')');
@@ -688,8 +686,9 @@ function validate(m){
     throw Error('Invalid node position '+id);
   if(id!==m.finishId&&!n.nextNodes.length)throw Error('Dead end '+id);
   if(n.islandId?!assigned.has(id):!n.bridgeId)throw Error('Unassigned node '+id);
-  if(!Number.isFinite(n.remainingSteps)||n.remainingSteps<0||!Number.isFinite(n.progress))
-    throw Error('Non-finite distance/progress '+id);
+  if(!Number.isInteger(n.remainingSteps)||n.remainingSteps<0||!Number.isInteger(n.longestRemainingSteps)||
+    n.longestRemainingSteps<n.remainingSteps||!Number.isFinite(n.progress))
+    throw Error('Invalid route distance/progress '+id);
   if(new Set(n.nextNodes).size!==n.nextNodes.length||new Set(n.previousNodes).size!==n.previousNodes.length)
     throw Error('Duplicate node edge '+id);
   for(const dest of n.nextNodes)if(!m.nodes[dest]?.previousNodes.includes(id))throw Error('Missing reverse edge '+id+' → '+dest);

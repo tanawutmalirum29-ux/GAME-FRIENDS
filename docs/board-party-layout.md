@@ -1,4 +1,20 @@
-# BOARD PARTY canonical — 17-island route renovation
+# BOARD PARTY — Winter Expedition
+
+## Playable map
+
+All room sizes from 1 to 12 use 302 tiles, 318 directed links and 17 islands. From START the shortest walk takes 122 steps and the longest takes 215. These distances count traversed links, before any item effects. At a fork, each sign gives the minimum steps to a common junction and the hazards, swords, healing tiles and stars on that route before the junction. Only the tile where a walk ends applies its effect.
+
+| Route | Choice on the board |
+|---|---|
+| Meadow fork at `m1` | The Workshop viaduct reaches the common junction in 9 steps, with two skulls and one star. The shortest continuation via the farm takes 31 steps and passes two healing tiles. |
+| Harbor detour | The star at `h4` rewards players who go past the two-tile Harbor sword court. |
+| Glacier detour | A plain space after Floe C separates its star from the island rewards. The healing tile at `s5` sits just beyond the Glacier sword court. |
+
+The two Meadow crossings are grade-separated. The nearest tile centres sit 95.7 and 99.8 world units from the intersections, compared with 7.1 and 27.8 previously. The road and tile diameter is 88. Each lower arrow and rail is drawn before the upper deck. The art and walkable lanes share the same endpoints.
+
+`tests/board-map-layout.cjs` checks every edge, route distance and crossing. `tests/board-map-geometry.cjs` checks painted tile effects and plays the assembled expedition through to FINISH.
+
+## Earlier 17-island renovation
 
 ## Intent
 

@@ -26,6 +26,14 @@ assert.equal(m.id,'winter-expedition');
 assert.equal(nodes.length,302);assert.equal(m.islands.length,17);
 assert.equal(M.validate(m),true);
 assert.equal(edges.length,318,'preserve authored board choices while rerouting them');
+assert.equal(m.nodes.n0.remainingSteps,122);
+assert.equal(m.nodes.n0.longestRemainingSteps,215);
+for(const n of nodes){
+ const exits=n.nextNodes.map(id=>m.nodes[id]);
+ assert.equal(n.remainingSteps,exits.length?1+Math.min(...exits.map(q=>q.remainingSteps)):0);
+ assert.equal(n.longestRemainingSteps,exits.length?1+Math.max(...exits.map(q=>q.longestRemainingSteps)):0);
+ assert.ok(exits.every(q=>q.progress>n.progress),'progress moves forward on every exit from '+n.id);
+}
 // Compare every pair, including different routes and bridge networks.
 let minClearance=Infinity;
 for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){
@@ -93,12 +101,17 @@ for(let i=0;i<edges.length;i++)for(let j=i+1;j<edges.length;j++){
   crossings.push([a.id+'>'+b.id,c.id+'>'+d.id]);
 }
 assert.ok(crossings.length<=4,'only documented grade-separated viaducts may intersect; all ordinary roads are planar: '+JSON.stringify(crossings));
-const overpassEdges=new Set(D.overpasses.map(p=>p.upper));
+assert.equal(crossings.length,2,'the viaduct spans the Meadow entrance and exit');
+assert.equal(D.overpasses.length,crossings.length,'no decorative deck over a retired crossing');
 for(const [a,b] of crossings){
- assert.ok(overpassEdges.has(a)||overpassEdges.has(b),
-  'all visible path crossings must have an explicit raised viaduct: '+a+' vs '+b);
+ const marker=D.overpasses.find(p=>p.upper===a&&p.lower===b||p.upper===b&&p.lower===a);
+ assert.ok(marker,'both decks identified for '+a+' vs '+b);
+ for(const key of [a,b]){
+  const [from,to]=key.split('>').map(id=>m.nodes[id].position);
+  assert.ok(Math.abs(dist(from,marker)+dist(marker,to)-dist(from,to))<1e-6,'deck is at the crossing');
+  assert.ok(Math.min(dist(from,marker),dist(to,marker))>92,'a tile must clear the entire crossing');
+ }
 }
-assert.equal(D.overpasses.length,4,'two original crossings and two raised Workshop connector crossings');
 // Rendering the map and changing zoom must never rewrite authoritative positions.
 const expected=JSON.stringify(Object.fromEntries(nodes.map(n=>[n.id,n.position])));
 for(const seed of [0,1,9,73129]){

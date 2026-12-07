@@ -37,7 +37,6 @@ assert.match(artSource,/strokeEdge\(e,'#f9f3dc',3\.6,-BOARD_GUIDE_SIDE_OFFSET\)/
 assert.match(artSource,/function arrowHead\(e\)\{/);
 assert.match(artSource,/const from=inset\/L;/);
 assert.match(artSource,/const to=1-inset\/L;/);
-assert.match(artSource,/for\(const e of \[\.\.\.regular,\.\.\.crossings\]\)arrowHead\(e\)/);
 assert.doesNotMatch(artSource,/pathArrowOverrides|reversed\?-1:1|degree\(e\.to\)/,
  'never reverse a real incoming road for junction symmetry');
 assert.doesNotMatch(artSource,/markerX|markerY|for\(const shift of \[-5,5\]\)/,
@@ -70,15 +69,28 @@ assert.doesNotMatch(artSource,/g\.strokeStyle='#263b60b3'|g\.lineWidth=105\s*;\s
 // This prevents direction flips for future geometry or styling changes.
 {
  const s=game(8891);s.map.id='winter-expedition';
+ s.map.bridges.push(['n3','n4'],['n3','b3_1']);
+ s.map.bridgeStyles['n3>b3_1']='ice';
+ ctx.window.BOARD_DESIGN={overpasses:[{upper:'n3>b3_1',lower:'n3>n4'}]};
  s.camera.overview=true;s.camera.zoom=.65;s.camera.manualZoom=.65;
  s.camera.x=s.map.nodes.n3.position.x;s.camera.y=s.map.nodes.n3.position.y;
- const arrowTips=[],spy=brush(),points=[];
+ const arrowTips=[],spy=brush(),points=[],signs=[];
+ let paintOrder=0,raisedDeck=0;
+ spy.stroke=()=>{
+  if(spy.lineWidth===88&&spy.strokeStyle==='#bdeef4'&&points[0]?.x===s.map.nodes.n3.position.x)
+   raisedDeck=++paintOrder;
+ };
+ spy.fillText=text=>signs.push(String(text));
  spy.beginPath=()=>{points.length=0;};
  spy.moveTo=(x,y)=>{points.push({x,y});};
  spy.lineTo=(x,y)=>{points.push({x,y});};
  spy.fill=()=>{if(spy.fillStyle==='#fff4db'&&points.length===3)
-  arrowTips.push({...points[0]});};
+  arrowTips.push({...points[0],order:++paintOrder});};
  A.draw(spy,0,s);
+ delete ctx.window.BOARD_DESIGN;
+ assert.ok(signs.some(text=>text.includes('ก้าวถึงจุดร่วม')));
+ assert.ok(signs.includes('อันตราย 1 • ดาว 1'),'mixed risks and rewards appear on the same sign');
+ assert.ok(raisedDeck,'upper ice deck was painted');
  assert.ok(arrowTips.length>0,'the v9 layer must paint its route arrows');
  const traceStart=artSource.indexOf('function trace(e){');
  const traceEnd=artSource.indexOf('function strokeEdge',traceStart);
@@ -99,6 +111,8 @@ assert.doesNotMatch(artSource,/g\.strokeStyle='#263b60b3'|g\.lineWidth=105\s*;\s
    {x:Infinity,y:Infinity});
   assert.ok(Math.hypot(actual.x-tip.x,actual.y-tip.y)<.05,
    'the arrow on '+source+'>'+target+' must point at the legal destination');
+  assert.ok(target==='b3_1'?actual.order>raisedDeck:actual.order<raisedDeck,
+   'each arrow is drawn on its own level, including the lower bridge');
  }
 }
 
