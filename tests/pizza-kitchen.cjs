@@ -5,6 +5,12 @@ const root=path.resolve(__dirname,'..'),scope={window:{}};
 for(const file of ['character-system.js','src/games/pizza-time/pizza-ingredient-art.js','src/games/pizza-time/pizza-kitchen-art.js','src/games/pizza-time/pizza-time.js'])
  vm.runInNewContext(fs.readFileSync(path.join(root,file),'utf8'),scope,{filename:file});
 const G=scope.window.PizzaTime,A=scope.window.PizzaKitchenArt;
+// Canvas image consumers must have intrinsic dimensions on every kitchen SVG.
+for(const [svg,w,h] of [[A.chefSVG('#ffaaaa'),96,96],[A.woodSVG(84,45),84,45],[A.woodSVG(112,72,true),112,72],[A.ovenSVG(),96,110]]){
+ const tag=svg.match(/^<svg\b[^>]*>/)[0];
+ assert.ok(tag.includes('width="'+w+'"')&&tag.includes('height="'+h+'"'));
+ assert.ok(tag.includes('viewBox="0 0 '+w+' '+h+'"'),'dimensions preserve the authored viewBox');
+}
 function start(n,seed=29,bot=false){
  const ps=Array.from({length:n},(_,i)=>({id:'p'+(i+1),name:'Player '+(i+1),color:'#ffaaaa',isBot:bot,input:{}}));
  const round={phase:'playing',pizzaSeed:seed},s=G.setup(round,ps);return {ps,round,s};

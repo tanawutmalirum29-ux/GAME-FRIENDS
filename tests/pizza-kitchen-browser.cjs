@@ -60,8 +60,14 @@ const server=http.createServer((req,res)=>{
    await decode();
    // Newly assigned hats recolor SVGs asynchronously. Wait for actual browser
    // decode completion instead of asserting on an intermediate loading frame.
-   await page.waitForFunction(()=>__svgImages.filter(i=>i.src.startsWith('data:image/svg+xml'))
-     .every(i=>i.complete&&i.naturalWidth>0),null,{polling:50,timeout:5000});
+   try{
+    await page.waitForFunction(()=>__svgImages.filter(i=>i.src.startsWith('data:image/svg+xml'))
+      .every(i=>i.complete&&i.naturalWidth>0),null,{polling:50,timeout:5000});
+   }catch(error){
+    // Keep the strict barrier and report the failing image root, not the full URI.
+    const pending=await page.evaluate(()=>__svgImages.filter(i=>i.src.startsWith('data:image/svg+xml')&&(!i.complete||!i.naturalWidth)).map(i=>({complete:i.complete,naturalWidth:i.naturalWidth,root:decodeURIComponent(i.src.slice(i.src.indexOf(',')+1)).split('>')[0].slice(0,240)})));
+    console.error('PIZZA SVG readiness failure',JSON.stringify({n,pending}));throw error;
+   }
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight),true,'HOST fits the screen');
    if(n===4||n===12){
     // Pick up with authoritative rules, then carry left, right and back toward

@@ -85,6 +85,27 @@ for(const angle of [0,Math.PI/2,Math.PI,-Math.PI/2]){
   assert.ok(Math.abs(220*w/512-radius)<1e-8,'surface edge is elimination radius');
  }
 }
+// Both flap poses must reuse a materialized sprite at the authored aspect
+// ratio, and an allocation/readback may never happen during steady frames.
+{
+ let allocations=0,readbacks=0,uploads=0;
+ class MockSurface{
+  constructor(w,h){this.width=w;this.height=h;allocations++;}
+  getContext(){return {drawImage(){},getImageData(){readbacks++;return {};},putImageData(){uploads++;}};}
+  transferToImageBitmap(){return {width:this.width,height:this.height};}
+ }
+ const artHost=vm.createContext({window:{},Math:math,OffscreenCanvas:MockSurface,Image:class{constructor(){this.complete=true;this.naturalWidth=64;}}});
+ vm.runInContext(fs.readFileSync('src/shared/farm-ice-art.js','utf8'),artHost);
+ const sources=[],g={save(){},restore(){},translate(){},rotate(){},beginPath(){},ellipse(){},fill(){},drawImage(image,...rect){sources.push({image,rect});}};
+ const bird={status:'free',flap:0,x:40,y:50,dir:{x:1,y:0}};
+ for(let i=0;i<50;i++){bird.flap=i%2?1:0;artHost.window.FarmIceArt.chicken(g,bird,0,1);}
+ assert.equal(allocations,2);assert.equal(readbacks,2);assert.equal(uploads,2);
+ for(let i=0;i<sources.length;i++){
+  assert.equal(sources[i].image,sources[i%2].image);
+  assert.deepEqual([sources[i].image.width,sources[i].image.height],[256,192]);
+  assert.deepEqual(sources[i].rect,[-20,-15,40,30]);
+ }
+}
 const bots=[];
 for(const [label,engine,key,limit] of [['chickens',Ch,'chickens',45],['snow',Sn,'snowBrawl',125],['boulder',Bo,'boulderBash',240]]){
  for(let n=1;n<=12;n++){

@@ -2,7 +2,7 @@
    chicken slots and collision radii; these painters never consume gameplay RNG. */
 (() => {
 'use strict';
-const TAU=Math.PI*2,images=new Map(),backdrops=new WeakMap();
+const TAU=Math.PI*2,images=new Map(),backdrops=new WeakMap(),chickenRasters=new WeakMap();
 const noise=i=>{const n=Math.sin(i*127.1+63.7)*43758.5453;return n-Math.floor(n);};
 const color=value=>/^#[\da-f]{6}$/i.test(value||'')?value:'#84979c';
 const tint=(value,d)=>'#'+[1,3,5].map(i=>Math.max(0,Math.min(255,parseInt(color(value).slice(i,i+2),16)+d)).toString(16).padStart(2,'0')).join('');
@@ -134,6 +134,38 @@ function preload(mode){
  if(mode==='snow'){asset('water');asset('island');for(let i=0;i<3;i++)asset('cliff'+i);}
  if(mode==='boulder'){for(let i=0;i<3;i++){asset('cliff'+i);asset('rock'+i);}}
 }
+// Materialize pixels before retaining a surface. A lazy Canvas display list
+// can otherwise replay paths, SVG gradients and clipped fences on each scaled
+// draw, especially when WebKit composites an anisotropically scaled host.
+function rasterSource(canvas,c){
+ if(typeof c.getImageData==='function'&&typeof c.putImageData==='function'){
+  try{
+   const pixels=c.getImageData(0,0,canvas.width,canvas.height);
+   canvas.width=canvas.width; // reset the vector display list, not its density
+   c.putImageData(pixels,0,0);
+  }catch(error){
+   // A failed readback (for example memory pressure) keeps the original surface.
+   // Never clear it before the snapshot succeeds.
+  }
+ }
+ try{return canvas.transferToImageBitmap?.()||canvas;}catch{return canvas;}
+}
+function chickenRaster(image){
+ if(!ready(image))return null;
+ if(chickenRasters.has(image))return chickenRasters.get(image);
+ let source=image;
+ try{
+  // 4x authored 64x48 dimensions: sufficient for high-DPR host drawing
+  // without repeatedly rasterizing the gradient SVG for every moving chicken.
+  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(256,192):typeof document!=='undefined'?document.createElement('canvas'):null;
+  if(canvas){
+   canvas.width=256;canvas.height=192;
+   const c=canvas.getContext('2d');
+   if(c){c.drawImage(image,0,0,256,192);source=rasterSource(canvas,c);}
+  }
+ }catch{ /* Preserve the original SVG if a raster allocation fails. */ }
+ chickenRasters.set(image,source);return source;
+}
 function cached(g,s,kind,w,h,paint){
  const t=g.getTransform?.(),density=t?Math.max(Math.hypot(t.a,t.b),Math.hypot(t.c,t.d)):1;
  const ratio=density>1.25&&w*h*4<=3000000?2:1;
@@ -144,9 +176,8 @@ function cached(g,s,kind,w,h,paint){
   const c=canvas?.getContext?.('2d');
   if(c){
    canvas.width=w*ratio;canvas.height=h*ratio;c.scale(ratio,ratio);paint(c,s);
-   // Flatten once: repeatedly downsampling an OffscreenCanvas containing the
-   // clipped farm fence can replay its vector command list in Chromium.
-   const source=canvas.transferToImageBitmap?.()||canvas;
+   // Cache the original backing resolution as pixels, not a replayable list.
+   const source=rasterSource(canvas,c);
    entry?.canvas?.close?.();entry={canvas:source,key};backdrops.set(s,entry);
   }
   else{paint(g,s);return;}
@@ -239,10 +270,10 @@ function paintFarm(g,s){
 function farm(g,s){cached(g,s,'farm',s.world.w,s.world.h,paintFarm);}
 function chicken(g,c,t,scale=1){
  const held=c.status==='carried',size=held?48:40*scale,angle=Math.atan2(c.dir.y,c.dir.x);
- const image=asset(c.status==='free'&&Math.sin(c.flap)>0?'chicken-flap':'chicken');
+ const image=chickenRaster(asset(c.status==='free'&&Math.sin(c.flap)>0?'chicken-flap':'chicken'));
  g.save();g.translate(c.x,c.y);g.rotate(angle);
  oval(g,0,2,size*.22,size*.15,held?'#30452e24':'#46542e45');
- if(ready(image))g.drawImage(image,-size/2,-size*3/8,size,size*3/4);
+ if(image)g.drawImage(image,-size/2,-size*3/8,size,size*3/4);
  else{oval(g,0,0,size*.22,size*.16,'#fff7e7');oval(g,size*.14,0,size*.11,size*.11,'#fff');}
  g.restore();
 }
