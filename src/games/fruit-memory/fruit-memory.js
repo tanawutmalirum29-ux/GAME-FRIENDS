@@ -221,23 +221,33 @@ function botWanderVector(p,state){
  const dx=goal.x-p.x,dy=goal.y-p.y,d=Math.hypot(dx,dy);
  return d<6?{x:0,y:0}:{x:dx/d,y:dy/d};
 }
+function chooseBotGoal(p,state){
+ const memory=state.botMemories[p.id]||{},here=tileAt(state,p.x,p.y);
+ let best=null,bestRank=-1,bestCost=Infinity;
+ for(const tile of state.tiles){
+   // Recall a match first. If none comes to mind, guess an unseen card
+   // before stepping on one remembered as a different fruit.
+   const fruit=memory[tile.tileId];
+   const rank=fruit===state.target?2:fruit===undefined?1:0;
+   if(rank<bestRank)continue;
+   const r=tileRect(state,tile);
+   // Aim far enough inside for the feet to be supported. Players arriving
+   // from different directions need not all share the exact tile centre.
+   const x=clamp(p.x,r.x+r.w*.25,r.x+r.w*.75);
+   const y=clamp(p.y,r.y+r.h*.25,r.y+r.h*.75);
+   const cost=tile===here?-1:Math.hypot(x-p.x,y-p.y)+Math.random()*r.w*.3;
+   if(rank>bestRank||cost<bestCost){
+     best={x,y};bestRank=rank;bestCost=cost;
+   }
+ }
+ best.moveAt=state.elapsed+.12+Math.random()*.28;
+ return best;
+}
 function botVector(p,state){
  if(state.phase==='memorize')return botWanderVector(p,state);
  if(state.phase!=='move'||!state.target)return {x:0,y:0};
- if(!state.botTargets[p.id]){
-   // Only cards shown in completed reveal batches enter bot memory.
-   const memory=state.botMemories[p.id]||{};
-   let options=state.tiles.filter(t=>memory[t.tileId]===state.target);
-   if(!options.length){
-     const remembered=state.tiles.filter(t=>Object.hasOwn(memory,t.tileId));
-     options=remembered.length?remembered:state.tiles;
-   }
-   const targets=options.map(t=>({t,x:tileRect(state,t).x+state.tileW*.5,
-     y:tileRect(state,t).y+state.tileH*.5})).sort((a,b)=>
-     Math.hypot(a.x-p.x,a.y-p.y)-Math.hypot(b.x-p.x,b.y-p.y));
-   state.botTargets[p.id]=targets[Math.floor(Math.random()*Math.min(3,targets.length))]||targets[0];
- }
- const goal=state.botTargets[p.id];if(!goal)return {x:0,y:0};
+ const goal=state.botTargets[p.id]??=chooseBotGoal(p,state);
+ if(state.elapsed<goal.moveAt)return {x:0,y:0};
  const dx=goal.x-p.x,dy=goal.y-p.y,d=Math.hypot(dx,dy);
  return d<6?{x:0,y:0}:{x:dx/d,y:dy/d};
 }
@@ -359,7 +369,8 @@ function step(state,players,dt){
      for(const id of batch.ids){
        state.revealedTileIds.add(id);
        for(const p of players)if(p.fruitAlive&&p.isBot){
-         const memory=state.botMemories[p.id];if(!memory)continue;
+         // A bot taking over a disconnected seat can learn from this reveal.
+         const memory=state.botMemories[p.id]??={};
          const actual=state.tiles[id].fruitType;
          const accuracy=clamp(.94-.045*(state.rounds-1),.56,.94);
          memory[id]=Math.random()<accuracy?actual:

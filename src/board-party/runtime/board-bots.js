@@ -26,10 +26,15 @@ function route(s,from,to){
  }
  return null;
 }
-function forwardTarget(s,p,maxSteps=Infinity){
- return s.players.filter(q=>q.id!==p.id&&!window.BoardParty.isProtected(s,q)&&q.currentNodeId!==s.map.finishId&&s.map.nodes[q.currentNodeId].progress>s.map.nodes[p.currentNodeId].progress)
-  .map(q=>({q,path:route(s,p.currentNodeId,q.currentNodeId)})).filter(v=>!Number.isFinite(maxSteps)||(v.path&&v.path.length-1<=maxSteps))
-  .sort((a,b)=>Number.isFinite(maxSteps)?a.path.length-b.path.length:s.map.nodes[b.q.currentNodeId].progress-s.map.nodes[a.q.currentNodeId].progress)[0]?.q;
+function forwardTarget(s,p){
+ let target=null,bestProgress=s.map.nodes[p.currentNodeId].progress;
+ for(const q of s.players){
+  const progress=s.map.nodes[q.currentNodeId].progress;
+  if(progress>bestProgress&&q.currentNodeId!==s.map.finishId&&!window.BoardParty.isProtected(s,q)){
+   target=q;bestProgress=progress;
+  }
+ }
+ return target;
 }
 // Route scores cover every downstream tile, not only the next one. Reverse
 // Dijkstra handles the directed graph, evaluates future hazard/health tradeoffs,
@@ -128,15 +133,20 @@ function update(s,dt,api){
    return;
   }
   const pos=window.BoardItems.position(s,q),dx=pos.x-skill.x,dy=pos.y-skill.y,d=Math.hypot(dx,dy);
-  // UFO bots must also steer the marker before confirming. If the target is
-  // already next to the caster, nudge away first to arm deliberate aiming.
-  if(skill.kind==='ufo'&&(skill.aimTravel||0)<window.BoardItems.UFO_AIM_TRAVEL_MIN&&d<12){
-   send(s,p,api,1,0);
-  }else if(d<10&&(!skill.requiresConfirmRelease)&&
-    (skill.kind!=='ufo'||(skill.aimTravel||0)>=window.BoardItems.UFO_AIM_TRAVEL_MIN)){
+  const items=window.BoardItems,ufo=skill.kind==='ufo';
+  const onTarget=ufo?skill.targetId===q.id:d<items.blastRadius/2;
+  if(onTarget&&!skill.requiresConfirmRelease){
    send(s,p,api,0,0,'A');
-  }else if(d>0){
-   send(s,p,api,dx/d,dy/d);
+  }else if(ufo&&(skill.aimTravel||0)<items.UFO_AIM_TRAVEL_MIN&&d<12){
+   // Even a nearby target needs a deliberate stick movement. Nudge inward
+   // so a marker at the edge of the map can still travel.
+   send(s,p,api,skill.x<s.map.width/2?1:-1,0);
+  }else{
+   // Ease the stick near a target. At low frame rates a full-speed cursor
+   // could skip across it on consecutive ticks. Neutral also releases A
+   // when a bomber starts directly over another player.
+   const scale=Math.max(d,ufo?items.ufoRadius:items.blastRadius);
+   send(s,p,api,dx/scale,dy/scale);
   }
  }else if(s.phase==='car'){
   const sk=s.skill,q=forwardTarget(s,p);

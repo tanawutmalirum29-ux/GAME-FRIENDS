@@ -211,6 +211,36 @@ async function geometry(page){
    });
    assert.deepEqual(bActions,[null,'wardrobe','color_studio',null,'color_studio'],
     'host sends B actions only on true zone transitions and reconnects');
+   const inputs=await page.evaluate(()=>{
+    const api=window.PartyPlaza,actions=[];
+    api.configure({interact:p=>actions.push(p.id)});
+    const bot={id:'bot',isBot:true},phone={id:'phone',conn:{open:true},input:{action:true}};
+    const players=[bot,phone],tick=()=>api.tick(.05,players);
+    const key=(type,code,target=document,repeat=false)=>
+     target.dispatchEvent(new KeyboardEvent(type,{code,repeat,bubbles:true,cancelable:true}));
+    tick();key('keydown','Space');key('keydown','Space',document,true);
+    key('keyup','Space');tick();
+    phone.input.action=false;tick();phone.input.action=true;tick();
+    key('keydown','ArrowRight');key('keydown','KeyD');key('keyup','ArrowRight');tick();
+    const manual=bot.plazaVX;
+    key('keyup','KeyD',document.getElementById('plazaRosterToggle'));tick();
+    const released=bot.plazaVX;
+    // A solo bot in the open plaza should stroll, rest, then set off again.
+    players.pop();bot.plazaX=480;bot.plazaY=327;
+    const walking=[];
+    for(let i=0;i<150;i++){
+     tick();
+     const moving=Math.hypot(bot.plazaVX,bot.plazaVY)>0;
+     if(moving!==walking.at(-1))walking.push(moving);
+    }
+    api.sync([]);
+    return {actions,manual,released,walking};
+   });
+   assert.deepEqual(inputs.actions,['phone','bot','phone'],
+    'one interaction per physical press even when Space overlaps a held phone A');
+   assert.equal(inputs.manual,112,'releasing one of two right keys keeps manual movement');
+   assert.ok(Math.abs(inputs.released)<inputs.manual,'keyup in a focused menu releases manual steering');
+   assert.ok(inputs.walking.join(',').includes('true,false,true'),'bot pauses between strolls');
    await page.screenshot({path:path.join(out,engine+'-'+viewport.width+'x'+viewport.height+'.png')});
    assert.deepEqual(errors,[],'zero JavaScript errors');
    await context.close();

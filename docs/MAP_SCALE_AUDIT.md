@@ -96,6 +96,8 @@ The longer forward/back silhouette is decorative mount overhang needed for an ov
 
 ### Previous map scale decisions
 
+FRUIT MEMORY bots previously aimed for the exact centre of an 80-unit tile. They now choose a point 20–60 units along each tile axis and can keep their footing if already there. Both board tiers use the same 13-unit body radius and 10-unit foot radius. The 6-unit stopping tolerance leaves at least 14 units to the nearest edge on arrival before player contact. `tests/fruit-memory.cjs` covers both tier sizes, memory on bot takeover and movement to a guessed tile.
+
 | Engine | Before | After / decision | Underlying reason / invariant |
 |---|---|---|---|
 | **FRUIT MEMORY** | 4×4 and 5×5 both 400×400; cells 100 vs 80; board origin (280,104) in both | **Fixed:** 4×4 = 320×320, (320,110); 5×5 = 400×400, (280,70); both tile=80, hit radius=13 | Prior 4×4 tile/actor ratio drift. Spawn, feet, bots all already derive from board. Panels are visible through prestart; countdown movement exists already. |
