@@ -137,6 +137,7 @@ const server=http.createServer((req,res)=>{
    assert.equal(metric.images,0);assert.equal(metric.surfaces,0);assert.equal(metric.unchanged,true);
    // A generous headless-CI ceiling catches vector-cache replay stalls, which
    // previously took over a second per farm frame after fitting under the HUD.
+   console.log('FARM/ICE timing '+name+' '+mode+' '+n+' p95='+metric.p95+'ms');
    assert.ok(metric.p95<100,mode+' '+n+' cached render stalled: '+metric.p95+'ms');
    timings.push({mode,n,p95:metric.p95});
    if(mode==='snow_brawl'){

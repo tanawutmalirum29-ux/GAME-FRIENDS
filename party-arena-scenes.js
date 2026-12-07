@@ -131,7 +131,19 @@ function cache(g,s,kind,paint){
  if(!entry||entry.key!==key){
   const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(w*ratio,h*ratio):typeof document!=='undefined'?document.createElement('canvas'):null;
   const ctx=canvas?.getContext?.('2d');
-  if(ctx){canvas.width=w*ratio;canvas.height=h*ratio;ctx.scale(ratio,ratio);paint(ctx,s);entry={canvas,key};backdrops.set(s,entry);}
+  if(ctx){
+   canvas.width=w*ratio;canvas.height=h*ratio;ctx.scale(ratio,ratio);paint(ctx,s);
+   // Flatten clipped scenery once instead of replaying vector paths each frame.
+   let source=canvas;
+   try{
+    if(typeof canvas.transferToImageBitmap==='function')source=canvas.transferToImageBitmap();
+    else if(typeof ctx.getImageData==='function'&&typeof ctx.putImageData==='function'){
+     const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+     if(pixels){canvas.width=canvas.width;ctx.putImageData(pixels,0,0);}
+    }
+   }catch{ /* Keep the Canvas fallback when bitmap transfer is unavailable. */ }
+   entry?.canvas?.close?.();entry={canvas:source,key};backdrops.set(s,entry);
+  }
   else{paint(g,s);return;}
  }
  g.drawImage(entry.canvas,0,0,w,h);

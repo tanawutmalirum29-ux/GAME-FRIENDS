@@ -106,6 +106,21 @@ for(const angle of [0,Math.PI/2,Math.PI,-Math.PI/2]){
   assert.deepEqual(sources[i].rect,[-20,-15,40,30]);
  }
 }
+// Bake the unequal HUD inset into a native-size, reusable device-pixel bitmap.
+{
+ let allocations=0;
+ const gradient=()=>({addColorStop(){}});
+ const painter=new Proxy({createLinearGradient:gradient,createRadialGradient:gradient,getImageData:()=>({}),putImageData(){}},{get(o,k){return k in o?o[k]:()=>{};},set(o,k,v){o[k]=v;return true;}});
+ class Surface{constructor(w,h){this.width=w;this.height=h;allocations++;}getContext(){return painter;}transferToImageBitmap(){return {width:this.width,height:this.height};}}
+ const scope=vm.createContext({window:{},Math:math,OffscreenCanvas:Surface,Image:class{constructor(){this.complete=true;this.naturalWidth=64;}}});
+ vm.runInContext(fs.readFileSync('src/shared/farm-ice-art.js','utf8'),scope);
+ const {round}=make(Ch,4),s=round.chickens,blits=[],transforms=[];
+ const g={getTransform:()=>({a:3,b:0,c:0,d:2.6,e:0,f:216}),save(){},restore(){},setTransform(...v){transforms.push(v);},drawImage(image,...v){blits.push({image,v});}};
+ scope.window.FarmIceArt.farm(g,s);scope.window.FarmIceArt.farm(g,s);
+ assert.equal(allocations,1);assert.equal(blits[0].image,blits[1].image);
+ assert.deepEqual([blits[0].image.width,blits[0].image.height],[2880,1404]);
+ assert.deepEqual(blits[0].v,[0,216]);assert.deepEqual(transforms[0],[1,0,0,1,0,0]);
+}
 const bots=[];
 for(const [label,engine,key,limit] of [['chickens',Ch,'chickens',45],['snow',Sn,'snowBrawl',125],['boulder',Bo,'boulderBash',240]]){
  for(let n=1;n<=12;n++){

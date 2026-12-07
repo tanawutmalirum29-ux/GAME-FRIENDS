@@ -126,6 +126,7 @@ const server=http.createServer((req,res)=>{
     return {images:__svgImages.length-before.images,surfaces:__surfaces-before.surfaces,p95:ms[Math.floor(ms.length*.95)],unchanged:state===JSON.stringify({seed:s.seed,clock:s.clock,players:a.players})};
    },key);
    assert.equal(metric.images,0);assert.equal(metric.surfaces,0);assert.equal(metric.unchanged,true);timings.push({mode,n,p95:metric.p95});
+   console.log('PARTY ARENAS timing '+name+' '+mode+' '+n+' p95='+metric.p95+'ms');
   }
   await page.setViewportSize({width:844,height:390});await page.evaluate(()=>__arenaView.drawGame(2));
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight),true);

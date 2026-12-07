@@ -155,10 +155,12 @@ function svgImage(svg,key){
  cache.set(key,img);return img;
 }
 function imageFor(color,pose='idle'){
- return svgImage(svgFor(color,pose),safeColor(color)+'/top/'+poseKey(pose));
+ const key=safeColor(color)+'/top/'+poseKey(pose);
+ return cache.get(key)||svgImage(svgFor(color,pose),key);
 }
 function imageForFront(color){
- return svgImage(svgForFront(color),safeColor(color)+'/front');
+ const key=safeColor(color)+'/front';
+ return cache.get(key)||svgImage(svgForFront(color),key);
 }
 function preload(players){
  // Preload idle/walk/portrait synchronously only. Deferred punch images would

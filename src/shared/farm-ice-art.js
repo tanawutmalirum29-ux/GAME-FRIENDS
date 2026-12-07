@@ -21,8 +21,13 @@ function viewport(g){
  return {x:(960-960*scale)/2,y,scale};
 }
 function beginScene(g,background,options){
- g.clearRect(0,0,960,540);g.fillStyle=background;g.fillRect(0,0,960,540);
  const v=viewport(g);
+ // Opaque farm/ice backdrops cover the entire playfield. Paint only the
+ // exposed HUD band for full-width hosts, avoiding redundant full-field fills.
+ g.fillStyle=background;
+ if(options?.fullWidth===true){
+  if(v.y>0)g.fillRect(0,0,960,Math.ceil(v.y)+1);
+ }else g.fillRect(0,0,960,540);
  if(v.scale!==1){
   // These three farm/ice games fill the host's full horizontal viewport:
   // BOULDER BASH, CHICKENS and SNOW BRAWL. Keep the vertical HUD inset
@@ -169,20 +174,33 @@ function chickenRaster(image){
 function cached(g,s,kind,w,h,paint){
  const t=g.getTransform?.(),density=t?Math.max(Math.hypot(t.a,t.b),Math.hypot(t.c,t.d)):1;
  const ratio=density>1.25&&w*h*4<=3000000?2:1;
- const key=[kind,ratio,[...images.values()].every(ready),s.radius,s.bounds?.x,s.bounds?.y,s.bounds?.w,s.bounds?.h].join('/');
+ // Bake at the actual destination pixel size, including the HUD's unequal
+ // horizontal/vertical scale. Avoid resizing millions of pixels each frame.
+ // Never exceed the existing 3x host bitmap budget.
+ const aligned=t&&[t.a,t.b,t.c,t.d,t.e,t.f].every(Number.isFinite)&&
+  Math.abs(t.b)<1e-9&&Math.abs(t.c)<1e-9&&t.a>0&&t.d>0&&typeof g.setTransform==='function';
+ const x=aligned?Math.round(t.e):0,y=aligned?Math.round(t.f):0;
+ const dw=aligned?Math.round(t.e+w*t.a)-x:0,dh=aligned?Math.round(t.f+h*t.d)-y:0;
+ const direct=aligned&&dw>0&&dh>0&&dw*dh<=4665600;
+ const pw=direct?dw:Math.round(w*ratio),ph=direct?dh:Math.round(h*ratio);
+ // Only assets actually painted into this backdrop invalidate it.
+ const dependencies=kind==='farm'?['tree']:kind==='water'?['water','cliff1']:['cliff0','cliff1','cliff2'];
+ const mask=dependencies.map(id=>Number(ready(asset(id)))).join('');
+ const key=[kind,pw,ph,mask,s.radius,s.bounds?.x,s.bounds?.y,s.bounds?.w,s.bounds?.h].join('/');
  let entry=backdrops.get(s);
  if(!entry||entry.key!==key){
-  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(w*ratio,h*ratio):typeof document!=='undefined'?document.createElement('canvas'):null;
-  const c=canvas?.getContext?.('2d');
+  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(pw,ph):typeof document!=='undefined'?document.createElement('canvas'):null;
+  if(canvas){canvas.width=pw;canvas.height=ph;}
+  const c=canvas?.getContext?.('2d',{alpha:false});
   if(c){
-   canvas.width=w*ratio;canvas.height=h*ratio;c.scale(ratio,ratio);paint(c,s);
-   // Cache the original backing resolution as pixels, not a replayable list.
+   c.scale(pw/w,ph/h);paint(c,s);
    const source=rasterSource(canvas,c);
    entry?.canvas?.close?.();entry={canvas:source,key};backdrops.set(s,entry);
-  }
-  else{paint(g,s);return;}
+  }else{paint(g,s);return;}
  }
- g.drawImage(entry.canvas,0,0,w,h);
+ if(direct){
+  g.save();g.setTransform(1,0,0,1,0,0);g.drawImage(entry.canvas,x,y);g.restore();
+ }else g.drawImage(entry.canvas,0,0,w,h);
 }
 function rail(g,a,b,value,thickness=5){
  line(g,{x:a.x+2,y:a.y+5},{x:b.x+2,y:b.y+5},'#35522555',thickness+3);
