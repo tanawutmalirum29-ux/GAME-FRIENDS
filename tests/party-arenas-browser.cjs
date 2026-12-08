@@ -2,6 +2,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const playwright=require('playwright'),name=process.env.BOARD_BROWSER||'chromium';
+const {canvasDiagnostics}=require('./helpers/canvas-diagnostics.cjs');
 const root=path.resolve(__dirname,'..'),out=process.env.ARENA_SCREENSHOTS||'/tmp/game-friends-board/party-arenas';
 const hook='window.__arenaView={startRound,addLocal,returnToLobby,drawGame,renderLeaderboard,beginGameSelection,get round(){return round},get players(){return players}};requestAnimationFrame(animate);\n})();';
 const server=http.createServer((req,res)=>{
@@ -127,6 +128,7 @@ const server=http.createServer((req,res)=>{
    },key);
    assert.equal(metric.images,0);assert.equal(metric.surfaces,0);assert.equal(metric.unchanged,true);timings.push({mode,n,p95:metric.p95});
    console.log('PARTY ARENAS timing '+name+' '+mode+' '+n+' p95='+metric.p95+'ms');
+   if(metric.p95>=100)console.log('PARTY ARENAS slow canvas '+name+' '+mode+' '+n+' '+JSON.stringify(await canvasDiagnostics(page,'__arenaView')));
   }
   await page.setViewportSize({width:844,height:390});await page.evaluate(()=>__arenaView.drawGame(2));
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight),true);

@@ -28,6 +28,7 @@ const FALLBACK={
 };
 let layout=FALLBACK,canvas=null,ctx=null,image=null,active=false,callbacks={},clock=0,loaded=false,loading=null,playerCache=[],debug=false;
 let sceneAttempts=0,sceneRetryTimer=null;
+let sceneRaster=null;
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function initialize(){
@@ -369,12 +370,42 @@ function paintColorStudio(c){
  c.fillStyle='#08243c';c.fillRect(x-73,y-29,146,7);
  c.restore();
 }
+function backdrop(){
+ const width=canvas.width,height=canvas.height;
+ if(sceneRaster?.image===image&&sceneRaster.width===width&&sceneRaster.height===height)return sceneRaster.source;
+ sceneRaster?.source?.close?.();
+ sceneRaster={image,width,height,source:null};
+ try{
+  const surface=typeof OffscreenCanvas==='function'?new OffscreenCanvas(width,height):document.createElement('canvas');
+  surface.width=width;surface.height=height;
+  const c=surface.getContext('2d',{alpha:false});if(!c)return null;
+  c.setTransform(width/960,0,0,height/540,0,0);
+  c.drawImage(image,0,0,960,540);
+  let source=surface;
+  // Resolve the original vectors once at every backing pixel. WebKit can
+  // otherwise replay the large SVG display list on every lobby simulation tick.
+  try{
+   if(typeof surface.transferToImageBitmap==='function')source=surface.transferToImageBitmap();
+   else{
+    const pixels=c.getImageData(0,0,width,height),flat=document.createElement('canvas');
+    flat.width=width;flat.height=height;
+    const flatContext=flat.getContext('2d',{alpha:false});
+    if(flatContext){flatContext.putImageData(pixels,0,0);source=flat;}
+   }
+  }catch(_){/* The painted surface remains usable if pixel transfer fails. */}
+  sceneRaster.source=source;
+ }catch(_){/* Keep the original SVG rendering path if allocation fails. */}
+ return sceneRaster.source;
+}
 function paint(){
  const c=ctx;if(!c)return;
+ c.setTransform(1,0,0,1,0,0);
+ if(image){
+  const source=backdrop();
+  if(source)c.drawImage(source,0,0);
+  else{c.clearRect(0,0,canvas.width,canvas.height);c.drawImage(image,0,0,canvas.width,canvas.height);}
+ }else{c.fillStyle='#0c1030';c.fillRect(0,0,canvas.width,canvas.height);} // Never flash zone circles or grid.
  const t=canvas.width/960;c.setTransform(t,0,0,canvas.height/540,0,0);
- c.clearRect(0,0,960,540);
- if(image)c.drawImage(image,0,0,960,540);
- else{c.fillStyle='#0c1030';c.fillRect(0,0,960,540);} // Never flash zone circles or grid.
  paintColorStudio(c);
  const avatar=window.PartyPlayerAvatar;
  window.PartyCharacters?.beginNameFrame?.(c);

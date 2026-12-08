@@ -22,6 +22,9 @@ function viewport(g){
 }
 function beginScene(g,background,options){
  const v=viewport(g);
+ // Start a new frame explicitly. Covering the canvas with separate HUD and
+ // backdrop blits can retain earlier frames in a deferred display list.
+ g.clearRect(0,0,960,540);
  // Opaque farm/ice backdrops cover the entire playfield. Paint only the
  // exposed HUD band for full-width hosts, avoiding redundant full-field fills.
  g.fillStyle=background;

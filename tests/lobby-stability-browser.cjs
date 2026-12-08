@@ -216,8 +216,19 @@ async function geometry(page){
    });
    assert.deepEqual(bActions,[null,'wardrobe','color_studio',null,'color_studio'],
     'host sends B actions only on true zone transitions and reconnects');
-   const inputs=await page.evaluate(()=>{
+   const inputs=await page.evaluate(async()=>{
     const api=window.PartyPlaza,actions=[];
+    const sceneUrl=await window.PartyPlazaArt.sceneUrl(),canvas=document.getElementById('plazaCanvas'),
+     c=canvas.getContext('2d'),drawImage=c.drawImage,sources=new Set();
+    let sceneSvgDraws=0,rasterBlits=0,directBlits=true;
+    c.drawImage=function(source,...args){
+     if(source?.src===sceneUrl)sceneSvgDraws++;
+     else if(source?.width===canvas.width&&source?.height===canvas.height){
+      sources.add(source);rasterBlits++;
+      directBlits=directBlits&&args.length===2&&args[0]===0&&args[1]===0;
+     }
+     return drawImage.call(this,source,...args);
+    };
     api.configure({interact:p=>actions.push(p.id)});
     const bot={id:'bot',isBot:true},phone={id:'phone',conn:{open:true},input:{action:true}};
     const players=[bot,phone],tick=()=>api.tick(.05,players);
@@ -239,13 +250,18 @@ async function geometry(page){
      if(moving!==walking.at(-1))walking.push(moving);
     }
     api.sync([]);
-    return {actions,manual,released,walking};
+    c.drawImage=drawImage;
+    return {actions,manual,released,walking,sceneSvgDraws,rasterBlits,directBlits,rasterSources:sources.size};
    });
    assert.deepEqual(inputs.actions,['phone','bot','phone'],
     'one interaction per physical press even when Space overlaps a held phone A');
    assert.equal(inputs.manual,112,'releasing one of two right keys keeps manual movement');
    assert.ok(Math.abs(inputs.released)<inputs.manual,'keyup in a focused menu releases manual steering');
    assert.ok(inputs.walking.join(',').includes('true,false,true'),'bot pauses between strolls');
+   assert.equal(inputs.sceneSvgDraws,0,'steady lobby ticks reuse the authored scene raster');
+   assert.ok(inputs.rasterBlits>=150,'all walking frames draw the full backing-resolution scene');
+   assert.equal(inputs.rasterSources,1,'walking reuses one scene raster without per-frame surfaces');
+   assert.equal(inputs.directBlits,true,'cached scene pixels are copied 1:1 without scaling');
    // The game loop was never scheduled; restoring native rAF does not restart
    // it, but allows browser-side presentation callbacks to finish normally.
    await page.evaluate(()=>window.__qaRestoreRAF());

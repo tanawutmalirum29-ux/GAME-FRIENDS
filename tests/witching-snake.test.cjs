@@ -93,20 +93,21 @@ check('new arena scenery is cached after first vector render',()=>{
  assert.equal(blits,2,'later frames reuse cached scenery');
  assert.equal(s.boundary.length,12,'cached scenery uses the authoritative 12-sided rail');
 });
-check('trail glow keeps authoritative geometry without per-player shadow blur',()=>{
+check('trail glow preserves the original core geometry and pixel blur',()=>{
  const {e,round,ps}=game(12);
  const p=ps[0];p.ws.trail=[{x:50,y:60},{x:70,y:80},{x:100,y:80}];
- const snapshot=JSON.stringify(p.ws),strokes=[],props={},blur=[];
+ const snapshot=JSON.stringify(p.ws),strokes=[],props={};
  let points=[];
  const g=new Proxy({
   beginPath(){points=[];},moveTo(x,y){points.push([x,y]);},lineTo(x,y){points.push([x,y]);},
-  stroke(){strokes.push({width:props.lineWidth,color:props.strokeStyle,alpha:props.globalAlpha,points:points.slice()});},
+  stroke(){strokes.push({width:props.lineWidth,color:props.strokeStyle,alpha:props.globalAlpha,blur:props.shadowBlur,points:points.slice()});},
   createLinearGradient(){return{addColorStop(){}};},createRadialGradient(){return{addColorStop(){}};}
- },{get(o,k){return k in o?o[k]:k in props?props[k]:()=>{};},set(o,k,v){props[k]=v;if(k==='shadowBlur'&&v>0)blur.push(v);return true;}});
+ },{get(o,k){return k in o?o[k]:k in props?props[k]:()=>{};},set(o,k,v){props[k]=v;return true;}});
  e.draw(g,1.2,round,ps);
  const core=strokes.find(s=>s.width===11&&s.color===p.color),bright=strokes.find(s=>s.width===3.5&&s.color==='#f6eeff');
  assert.ok(core&&bright);assert.deepEqual(core.points,[[50,60],[70,80],[100,80]]);assert.deepEqual(bright.points,core.points);
- assert.equal(core.alpha,1);assert.equal(bright.alpha,1);assert.deepEqual(blur,[]);
+ assert.equal(core.alpha,1);assert.equal(bright.alpha,1);
+ assert.equal(core.blur,14);assert.equal(bright.blur,3);
  assert.equal(JSON.stringify(p.ws),snapshot);
 });
 check('60Hz coasting, pause and no early trail during countdown',()=>{

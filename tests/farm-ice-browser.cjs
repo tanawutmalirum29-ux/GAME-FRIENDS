@@ -2,6 +2,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const playwright=require('playwright'),name=process.env.BOARD_BROWSER||'chromium';
+const {canvasDiagnostics}=require('./helpers/canvas-diagnostics.cjs');
 const root=path.resolve(__dirname,'..'),out=process.env.FARM_ICE_SCREENSHOTS||'/tmp/game-friends-board/farm-ice';
 const hook='window.__farmView={startRound,addLocal,returnToLobby,drawGame,renderLeaderboard,get round(){return round},get players(){return players}};requestAnimationFrame(animate);\n})();';
 const server=http.createServer((req,res)=>{
@@ -138,6 +139,7 @@ const server=http.createServer((req,res)=>{
    // A generous headless-CI ceiling catches vector-cache replay stalls, which
    // previously took over a second per farm frame after fitting under the HUD.
    console.log('FARM/ICE timing '+name+' '+mode+' '+n+' p95='+metric.p95+'ms');
+   if(metric.p95>=100)console.log('FARM/ICE slow canvas '+name+' '+mode+' '+n+' '+JSON.stringify(await canvasDiagnostics(page,'__farmView')));
    assert.ok(metric.p95<100,mode+' '+n+' cached render stalled: '+metric.p95+'ms');
    timings.push({mode,n,p95:metric.p95});
    if(mode==='snow_brawl'){

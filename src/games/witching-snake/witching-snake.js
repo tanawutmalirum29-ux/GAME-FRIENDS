@@ -348,11 +348,8 @@ function artArena(g,s,time){
   g.save();g.beginPath();g.rect(0,0,s.w,s.h);
   safe.forEach((v,i)=>i?g.lineTo(v.x,v.y):g.moveTo(v.x,v.y));g.closePath();
   g.fillStyle='rgba(6,9,28,.52)';g.fill('evenodd');
-  // Soft layered glow only on the shrinking polygon, no full-canvas blur.
-  traceArena(g,safe);
-  g.strokeStyle='#ffd27d';g.globalAlpha=.12;g.lineWidth=23;g.stroke();
-  g.globalAlpha=.25;g.lineWidth=13;g.stroke();
-  g.globalAlpha=1;g.strokeStyle='#efac64';g.lineWidth=5;g.stroke();
+  g.shadowColor='#ffd27d';g.shadowBlur=12;
+  g.strokeStyle='#efac64';g.lineWidth=5;g.stroke();
   g.restore();
  }
 }
@@ -361,32 +358,26 @@ function artStar(g,p,t){
  g.rotate(t*.5+p.phase);g.strokeStyle='#b6b4fa';g.lineWidth=1.5;
  g.beginPath();g.arc(0,0,19,0,TAU);g.stroke();
  g.rotate(-t*.9);
- // A compact radial light replaces an expensive blurred intermediate.
- const halo=g.createRadialGradient(0,0,5,0,0,30);
- halo.addColorStop(0,'#f7c35c70');halo.addColorStop(.45,'#f7c35c35');halo.addColorStop(1,'#f7c35c00');
- circle(g,0,0,30,halo);
  g.beginPath();for(let i=0;i<12;i++){const a=i*Math.PI/6-Math.PI/2,r=i%2?7:16;
   i?g.lineTo(Math.cos(a)*r,Math.sin(a)*r):g.moveTo(Math.cos(a)*r,Math.sin(a)*r);}
- g.closePath();g.fillStyle='#ffe69a';g.fill();
+ g.closePath();g.fillStyle='#ffe69a';g.shadowColor='#f7c35c';g.shadowBlur=14;g.fill();
  circle(g,0,0,3,'#ffffff');g.restore();
 }
 function draw(g,t,round,ps){
  const s=round.witchingSnake;if(!s)return;
- g.save();g.scale(960/s.w,540/s.h);artArena(g,s,t);
+ // Discard the prior frame before drawing opaque scenery and the original
+ // glowing trails; a deferred renderer must not accumulate earlier strokes.
+ g.save();g.clearRect(0,0,960,540);g.scale(960/s.w,540/s.h);artArena(g,s,t);
  for(const p of ps){
   const w=p.ws;if(!w||w.trail.length<2||(!w.alive&&w.fade<=0))continue;
-  g.save();
-  const alpha=w.alive?1:w.fade/.95,color=p.color||'#c7a4ff';
-  g.beginPath();g.moveTo(w.trail[0].x,w.trail[0].y);
-  for(let i=1;i<w.trail.length;i++)g.lineTo(w.trail[i].x,w.trail[i].y);
-  g.lineCap='round';g.lineJoin='round';
-  const stroke=(width,fill,opacity)=>{
-   g.globalAlpha=alpha*opacity;g.lineWidth=width;g.strokeStyle=fill;g.stroke();
+  g.save();g.globalAlpha=w.alive?1:w.fade/.95;
+  const line=(width,color,blur)=>{
+   g.beginPath();g.moveTo(w.trail[0].x,w.trail[0].y);
+   for(let i=1;i<w.trail.length;i++)g.lineTo(w.trail[i].x,w.trail[i].y);
+   g.lineCap='round';g.lineJoin='round';g.lineWidth=width;g.strokeStyle=color;
+   g.shadowColor=p.color||'#c7a4ff';g.shadowBlur=blur;g.stroke();
   };
-  // Same 11px coloured trail and 3.5px bright core; approximate the glow
-  // with translucent strokes instead of a Gaussian blur per player.
-  stroke(33,color,.055);stroke(25,color,.10);stroke(19,color,.18);stroke(15,color,.30);
-  stroke(11,color,1);stroke(6.5,'#f6eeff',.22);stroke(3.5,'#f6eeff',1);g.restore();
+  line(11,p.color||'#c7a4ff',14);line(3.5,'#f6eeff',3);g.restore();
  }
  for(const star of s.stars)artStar(g,star,t);
  for(const p of ps)if(p.ws)window.PartyArenaScenes.witchRider(g,s,p,t);

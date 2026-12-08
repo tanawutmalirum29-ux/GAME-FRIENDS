@@ -233,3 +233,19 @@ Do not merge until `verify.yml` tests and browser checks finish without failures
 - Regression coverage checks off-centre reverse continuity, diagonal 75-degree forward entry/progress, and road/arrow geometry parity.
 
 - The n3 Y-fork now uses the standard straight graph-edge deck in both cached high-detail and low-memory scenery paths; there is no special visual curve offset from the movement centreline.
+
+### 2026-12-08 — Preserve complete frames and original glow during rendering repair
+
+| Area | Before this repair | After | Unchanged contract |
+|---|---|---|---|
+| PARTY PLAZA backdrop | Replayed the full scene SVG on every walking tick | Rasterize once at the exact backing-canvas width and height; copy pixels 1:1, rebuilding only when the image or backing size changes | 960×540 world, original SVG detail, DPR, actor geometry, collisions, input and bot timing |
+| FARM / ICE frame lifecycle | Separate opaque HUD/background draws without a full frame clear | Clear the complete 960×540 logical frame before the existing full-resolution backdrop and actors | All world tiers, HUD inset, cache pixel dimensions, sprites, pickups and collision radii |
+| WITCHING SNAKE glow | Interim layered strokes changed glow thickness with the world transform | Restore the authored shadow blur: trail core 14 / highlight 3, star 14, shrinking boundary 12; explicitly clear the previous frame | Trail widths 11 / 3.5 world units, exact path vertices, star geometry, world tiers, physics and player state |
+
+The existing 100 ms FARM/ICE render ceiling, browser deadlines, player-count
+coverage and screenshot exports are retained. Lobby regression additionally
+requires every walking frame to reuse one full-resolution scene bitmap. GHOST
+image readiness includes current-player cosmetics whose source URL arrives
+asynchronously, and repaints after decoding so captures include those assets.
+Chromium/WebKit checks on the latest PR commit remain the release gate; these
+browser runs do not constitute measurements on physical iPad hardware.
