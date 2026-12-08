@@ -180,7 +180,7 @@ function spriteSurface(w,h){
 }
 function rasterFor(ctx,image,w,h){
  if(!image||!image.complete||!(image.naturalWidth>0&&image.naturalHeight>0)||
-    image.naturalWidth>256||image.naturalHeight>256||
+    image.naturalWidth>512||image.naturalHeight>512||
     !Number.isFinite(w)||!Number.isFinite(h)||w===0||h===0)return image;
  const src=String(image.src||''),nw=image.naturalWidth,nh=image.naturalHeight;
  if(!/^data:image\/svg\+xml(?:;|,)|^[^?#]*\.svg(?:[?#]|$)/i.test(src))return image;

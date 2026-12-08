@@ -195,6 +195,21 @@ for(const options of [{fail:'transfer'},{transfer:false,document:true}]){
  assert.equal(h.avatar.rasterFor(g,img,52,52),result);assert.equal(h.attempts,2);
 }
 {
+ const h=rasterHarness(),island=h.svg('island',512,512),mat={a:3,b:0,c:0,d:3},g={getTransform:()=>mat};
+ const bitmap=h.avatar.rasterFor(g,island,512,512);
+ assert.deepEqual([bitmap.width,bitmap.height],[2048,2048],'512px SVG retains four-times detail at full Host DPR');
+ const warm=h.attempts;
+ for(const size of [480,360,128,32])assert.equal(h.avatar.rasterFor(g,island,size,size),bitmap,'shrinking art reuses its original sharp pixels');
+ assert.equal(h.attempts,warm,'shrinking never allocates another texture');
+ mat.a=mat.d=8;
+ for(let i=0;i<10;i++)assert.equal(h.avatar.rasterFor(g,island,512,512),island,'higher DPR beyond the pixel budget keeps the original vector');
+ assert.equal(h.attempts,warm,'oversized 512px source is not retried or downsampled');
+ mat.a=mat.d=3;assert.equal(h.avatar.rasterFor(g,island,512,512),bitmap);
+ const overLimit=h.svg('unbounded',513,512);
+ assert.equal(h.avatar.rasterFor(g,overLimit,513,512),overLimit,'larger artwork remains SVG');
+ assert.equal(h.attempts,warm);
+}
+{
  const h=rasterHarness(),img=h.svg('oversized',256,256),mat={a:32,b:0,c:0,d:32},g={getTransform:()=>mat};
  for(let i=0;i<20;i++)assert.equal(h.avatar.rasterFor(g,img,256,256),img);
  assert.equal(h.attempts,0,'oversized textures always keep SVG without allocation attempts');

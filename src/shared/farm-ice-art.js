@@ -328,7 +328,10 @@ function sea(g,s,t){
 const snowWater=new WeakMap();
 function island(g,s){
  const image=asset('island'),factor=Math.max(0,s.radius)/220;
- if(ready(image))g.drawImage(image,-256*factor,-250*factor,512*factor,512*factor);
+ if(ready(image)){
+  const source=window.PartyPlayerAvatar?.rasterFor?.(g,image,512*factor,512*factor)||image;
+  g.drawImage(source,-256*factor,-250*factor,512*factor,512*factor);
+ }
  else oval(g,0,0,s.radius,s.radius,'#e4faf6');
 }
 function paintBoulder(g,s){
@@ -376,7 +379,10 @@ function rock(g,r,s){
  g.save();g.translate(r.x,r.y);oval(g,5,10,r.r*.94,r.r*.77,'#3c64736b');
  if(r.ownerId){g.beginPath();g.arc(0,0,r.r+3,0,TAU);g.strokeStyle=r.color;g.lineWidth=3;g.stroke();}
  g.rotate(r.angle);const image=asset('rock'+r.id%3,r.color),factor=r.r/52;
- if(ready(image))g.drawImage(image,-64*factor,-62*factor,128*factor,128*factor);
+ if(ready(image)){
+  const source=window.PartyPlayerAvatar?.rasterFor?.(g,image,128*factor,128*factor)||image;
+  g.drawImage(source,-64*factor,-62*factor,128*factor,128*factor);
+ }
  else oval(g,0,0,r.r,r.r,r.color||'#84979c');g.restore();
 }
 window.FarmIceArt=Object.freeze({preload,viewport,beginScene,farm,chicken,heldChicken,sea,island,boulder,rock,assetSVG,chickenSVG,islandSVG,waterSVG,rockSVG,iceBlockSVG});

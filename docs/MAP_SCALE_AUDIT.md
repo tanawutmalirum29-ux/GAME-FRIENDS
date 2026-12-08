@@ -294,3 +294,29 @@ probe, draining the queue after 45 draws fell from 1,139 / 1,060 ms to 49 / 39 m
 after. These are diagnostic measurements on the local WebKit runner, not iPad
 FPS claims or a replacement for the unchanged CI performance gate. Full-DPR
 before/after images retain the artwork; edge antialiasing is not pixel-identical.
+
+### 2026-12-08 — Apply the same pixel reuse to the snow island and boulders
+
+CI on `76fce06` confirms all seven CHICKENS/WebKit player counts below 4 ms, but
+SNOW BRAWL with four players still reached 188 ms while drawing the uncached
+512×512 island SVG. The shared raster cache now accepts SVGs up to 512×512 and
+also serves the island and rotating boulders. Its existing pixel/count budget,
+device-transform density calculation and original-SVG fallback are retained.
+
+- The island uses at least 2048×2048 cached pixels for its original 512×512 SVG;
+  the source artwork and all shoreline detail are unchanged. Its destination
+  remains `(−256f, −250f, 512f, 512f)`, where `f = max(0, radius) / 220`, so the visible
+  surface edge remains the authoritative elimination radius. Shrinking changes
+  the destination rectangle and reuses the sharper cached source.
+- Boulder SVGs retain their original 128×128 artwork, source center `(64, 62)`
+  and destination `(−64f, −62f, 128f, 128f)`, where `f = rock radius / 52`.
+  Rotation, owner colors, shadows, collision radius and trajectories are unchanged.
+- The 1536×112 punch atlas remains excluded. No frame samples, player counts,
+  resolution, visual effects, timeouts or performance thresholds are reduced.
+
+A same-page local WebKit A/B probe of SNOW BRAWL with four players measured
+35 completed-frame p95 values of 121 / 106 ms with the original SVG draws and
+77 / 72 ms with a materialized island. Queue drain after a 35-draw burst fell
+from 3,207 / 971 ms to 75 / 62 ms. The 2048×2048 texture covers the measured
+3.0818 source-to-device density; artwork and 2880×1620 output dimensions remain
+unchanged. These diagnostic timings remain separate from the original CI gate.

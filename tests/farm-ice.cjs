@@ -85,6 +85,62 @@ for(const angle of [0,Math.PI/2,Math.PI,-Math.PI/2]){
   assert.ok(Math.abs(220*w/512-radius)<1e-8,'surface edge is elimination radius');
  }
 }
+// The large island and rotating rocks use the same bounded pixel cache as
+// avatars while retaining their existing physical anchors and drawing sizes.
+{
+ let allocations=0,readbacks=0,uploads=0;
+ class SvgImage{
+  constructor(){this.complete=true;}
+  set src(value){
+   this._src=value;const svg=decodeURIComponent(value.slice(value.indexOf(',')+1));
+   this.naturalWidth=Number(svg.match(/\bwidth="(\d+)"/)[1]);
+   this.naturalHeight=Number(svg.match(/\bheight="(\d+)"/)[1]);
+  }
+  get src(){return this._src;}
+ }
+ class Surface{
+  constructor(w,h){this.width=w;this.height=h;allocations++;}
+  getContext(){return {drawImage(){},getImageData(){readbacks++;return {};},putImageData(){uploads++;}};}
+  transferToImageBitmap(){return {width:this.width,height:this.height,close(){}};}
+ }
+ const scope=vm.createContext({window:{},Image:SvgImage,OffscreenCanvas:Surface});
+ for(const file of ['player-avatar.js','src/shared/farm-ice-art.js'])vm.runInContext(fs.readFileSync(file,'utf8'),scope);
+ const art=scope.window.FarmIceArt,blits=[],stack=[];
+ let m=[3,0,0,2.6,0,0];
+ const g={
+  getTransform:()=>({a:m[0],b:m[1],c:m[2],d:m[3],e:m[4],f:m[5]}),
+  save(){stack.push(m.slice());},restore(){m=stack.pop();},
+  translate(x,y){m[4]+=m[0]*x+m[2]*y;m[5]+=m[1]*x+m[3]*y;},
+  rotate(a){const [aa,b,c,d]=m,co=Math.cos(a),si=Math.sin(a);m[0]=aa*co+c*si;m[1]=b*co+d*si;m[2]=c*co-aa*si;m[3]=d*co-b*si;},
+  beginPath(){},ellipse(){},fill(){},drawImage(image,...rect){blits.push({image,rect,m:m.slice()});}
+ };
+ const snow=make(Sn,12).round.snowBrawl,view=Sn.viewScale(snow),radius=snow.radius;
+ m=[3*view,0,0,2.6*view,0,0];
+ for(let i=0;i<40;i++){
+  snow.radius=radius*Math.pow(.96,i);const before=JSON.stringify(snow);art.island(g,snow);
+  const {image,rect:[x,y,w,h]}=blits.at(-1);
+  assert.deepEqual([image.width,image.height],[2048,2048],'island keeps its full 512px SVG at 4x');
+  assert.equal(image,blits[0].image,'every smaller island uses the same pixels');
+  assert.ok(Math.abs(x+256*w/512)<1e-8&&Math.abs(y+250*h/512)<1e-8,'cached island origin matches physics');
+  assert.ok(Math.abs(220*w/512-snow.radius)<1e-8,'shrinking visual boundary equals elimination radius');
+  assert.equal(JSON.stringify(snow),before,'island drawing does not change shrink state');
+ }
+ assert.equal(allocations,2);assert.equal(readbacks,1);assert.equal(uploads,1);
+ const state=make(Bo,4).round.boulderBash,rock=Bo.rockAt(state,355);m=[3,0,0,2.6,0,0];
+ let rockSource;
+ for(let i=0;i<40;i++){
+  rock.angle=i*.19;const before=JSON.stringify(rock);art.rock(g,rock,state);
+  const {image,rect:[x,y,w,h],m:painted}=blits.at(-1);rockSource||=image;
+  assert.equal(image,rockSource,'spinning rock reuses one bitmap');
+  assert.deepEqual([image.width,image.height],[512,512]);
+  assert.ok(Math.abs(x+64*w/128)<1e-8&&Math.abs(y+62*h/128)<1e-8,'rock SVG center keeps its original anchor');
+  assert.ok(Math.abs(52*w/128-rock.r)<1e-8,'rock world scale remains tied to physical radius');
+  assert.ok(Math.abs(painted[4]-3*rock.x)<1e-8&&Math.abs(painted[5]-2.6*rock.y)<1e-8);
+  assert.equal(JSON.stringify(rock),before,'rotation rendering leaves velocity, trail and collision state unchanged');
+ }
+ assert.equal(allocations,4);assert.equal(readbacks,2);assert.equal(uploads,2,'each image materializes once');
+ assert.deepEqual(m,[3,0,0,2.6,0,0]);assert.equal(stack.length,0,'rock restores the caller transform');
+}
 // Both flap poses must reuse a materialized sprite at the authored aspect
 // ratio, and an allocation/readback may never happen during steady frames.
 {
