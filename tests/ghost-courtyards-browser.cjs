@@ -2,6 +2,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const playwright=require('playwright'),name=process.env.BOARD_BROWSER||'chromium';
+const {waitForSvgAssets}=require('./helpers/svg-readiness.cjs');
 const root=path.resolve(__dirname,'..'),out=process.env.GHOST_SCREENSHOTS||'/tmp/game-friends-board/ghost-courtyards';
 const hook='window.__ghostView={startRound,addLocal,returnToLobby,drawGame,updateRound,get round(){return round},get players(){return players}};requestAnimationFrame(animate);\n})();';
 const server=http.createServer((req,res)=>{
@@ -53,14 +54,7 @@ const server=http.createServer((req,res)=>{
    // Include the actual roster images so a data-URL-only snapshot cannot skip
    // those pending fetches, then require decoding inside the same 5s deadline.
    try{
-    await page.waitForFunction(async()=>{
-     const costumes=__ghostView.players.flatMap(p=>['top','front']
-       .map(view=>PartyCosmetics.imageFor(p,view))).filter(Boolean);
-     const images=[...new Set([...__svgImages.filter(i=>i.src.startsWith('data:image/svg+xml')),...costumes])];
-     if(images.some(i=>!i.src))return false;
-     await Promise.all(images.map(i=>i.decode()));
-     return images.every(i=>i.complete&&i.naturalWidth>0);
-    },null,{polling:50,timeout:5000});
+    await waitForSvgAssets(page,'__ghostView');
    }catch(error){
     const pending=await page.evaluate(()=>__svgImages.map((image,id)=>({image,id}))
       .filter(({image})=>!image.complete||!image.naturalWidth)

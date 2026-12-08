@@ -123,4 +123,62 @@ for(const [n,seed] of rounds){
  const final=x.ps.map(p=>[p.x,p.y,p.score]);tick(x,60);
  assert.deepEqual(x.ps.map(p=>[p.x,p.y,p.score]),final,'round end freezes movement and score');
 }
-console.log(`PIZZA KITCHEN PASS: 1–12 layouts, unique randomized stock, furniture collisions, carried/placed food, ${rounds.length} full bot rounds / ${cooks} cooks (minimum ${minScore} recipes).`);
+async function verifySvgReadinessContract(){
+ const {svgAssetsReady,waitForSvgAssets}=require('./helpers/svg-readiness.cjs');
+ const flushPromises=()=>new Promise(resolve=>setImmediate(resolve));
+ let finishDecode,decodeCalls=0;
+ const image={src:'',complete:true,naturalWidth:0,decode(){
+  decodeCalls++;return new Promise(resolve=>{finishDecode=resolve;});
+ }};
+ const fixture={__svgImages:[image],view:{players:[{}]},
+  PartyCosmetics:{imageFor:(_player,projection)=>projection==='top'?image:null}};
+ const ready=vm.runInNewContext('('+svgAssetsReady.toString()+')',{window:fixture});
+ assert.equal(ready('view'),false,'an empty source must not resolve a Promise(false) as success');
+ assert.equal(decodeCalls,0,'decode starts only after the async source assignment');
+ image.src='data:image/svg+xml,late';image.complete=false;
+ assert.equal(ready('view'),false,'a late source still has to decode');
+ assert.equal(decodeCalls,1);
+ image.complete=true;image.naturalWidth=64;
+ assert.equal(ready('view'),false,'intrinsic dimensions alone do not finish the decode promise');
+ assert.equal(decodeCalls,1,'polling reuses the in-flight decode');
+ finishDecode();await flushPromises();
+ assert.equal(ready('view'),true,'source, decode and intrinsic dimensions are all ready');
+ const broken={src:'data:image/svg+xml,broken',complete:true,naturalWidth:0,
+  decode:()=>Promise.reject(Error('broken test SVG'))};
+ fixture.__svgImages.push(broken);
+ assert.equal(ready('view'),false);await flushPromises();
+ assert.throws(()=>ready('view'),/broken test SVG/,'failed old images remain a hard failure');
+ const external={src:'https://fixture.test/assets/cosmetics/mask-top.svg',complete:true,naturalWidth:0,
+  decode:()=>Promise.reject(Error('failed old external SVG'))};
+ const replacement={src:external.src,complete:true,naturalWidth:64,decode:()=>Promise.resolve()};
+ let currentCostume=external;
+ const retries={__svgImages:[external],view:{players:[{}]},
+  PartyCosmetics:{imageFor:(_player,projection)=>projection==='top'?currentCostume:null}};
+ const retryReady=vm.runInNewContext('('+svgAssetsReady.toString()+')',{window:retries});
+ assert.equal(retryReady('view'),false);await flushPromises();
+ currentCostume=replacement;retries.__svgImages.push(replacement);
+ assert.throws(()=>retryReady('view'),/failed old external SVG/,
+  'cache eviction and a replacement cannot forget an observed external SVG failure');
+ delete retries.__qaSvgDecodeStates;
+ assert.equal(retryReady('view'),false);await flushPromises();
+ assert.throws(()=>retryReady('view'),/failed old external SVG/,
+  'external SVG failures before the first poll also remain visible');
+ const blank={src:'',complete:true,naturalWidth:0,decode:()=>Promise.resolve()};
+ retries.__svgImages=[blank,replacement];delete retries.__qaSvgDecodeStates;currentCostume=blank;
+ assert.equal(retryReady('view'),false);await flushPromises();
+ currentCostume=replacement;
+ assert.equal(retryReady('view'),false,'a previously observed blank source stays pending after replacement');
+ blank.src='https://fixture.test/assets/cosmetics/late-top.svg';blank.naturalWidth=64;
+ assert.equal(retryReady('view'),false);await flushPromises();
+ assert.equal(retryReady('view'),true,'both the original image and replacement must become ready');
+ let disposed=false;
+ await assert.rejects(waitForSvgAssets({waitForFunction:async(predicate,view,options)=>{
+  assert.equal(predicate.constructor.name,'Function','polling predicate must be synchronous');
+  assert.equal(view,'view');assert.deepEqual(options,{polling:50,timeout:5000});
+  return {jsonValue:async()=>false,dispose:async()=>{disposed=true;}};
+ }},'view'),/must resolve to true/,'a falsy resolved handle cannot silently pass');
+ assert.equal(disposed,true);
+}
+verifySvgReadinessContract().then(()=>{
+ console.log(`PIZZA KITCHEN PASS: 1–12 layouts, unique randomized stock, furniture collisions, carried/placed food, ${rounds.length} full bot rounds / ${cooks} cooks (minimum ${minScore} recipes); strict SVG readiness.`);
+}).catch(error=>{console.error(error);process.exitCode=1;});

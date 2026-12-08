@@ -249,3 +249,48 @@ image readiness includes current-player cosmetics whose source URL arrives
 asynchronously, and repaints after decoding so captures include those assets.
 Chromium/WebKit checks on the latest PR commit remain the release gate; these
 browser runs do not constitute measurements on physical iPad hardware.
+
+### 2026-12-08 — Defer hidden lobby work and require decoded costume images
+
+- A lobby SVG can finish loading after a round has started. Its completion now
+  records readiness without painting the hidden lobby; returning to the lobby
+  paints immediately from the same decoded scene and full-resolution cache.
+  Visible lobby loads still paint before removing the loading curtain.
+- Lobby gzip decompression now streams the original byte array through a
+  `Response` body instead of `Blob.stream()`. This avoids WebKit's internal blob
+  request failing during rapid reload/navigation; a regression compares the
+  complete decoded SVG and exercises chunk failure, shared retry, cache and reset.
+- GHOST, PIZZA and FARM browser capture barriers include current-player costumes even
+  while their asynchronous source URL is empty. A synchronous polling predicate
+  records each image's decode result and requires a literal `true` result, so a
+  resolved false value or a failed SVG cannot pass. The original 5-second
+  deadline and 50-millisecond polling interval are retained for GHOST and PIZZA;
+  FARM adds the same strict barrier after its original two decode passes. This
+  prevents host screenshots and performance samples from skipping late hats.
+- These changes do not alter any map, actor size, collision, gameplay clock,
+  browser viewport, DPR, test case count, render threshold or screenshot export.
+
+### 2026-12-08 — Reuse full-detail avatar and costume pixels
+
+| Component | Before | After | Preserved scale |
+|---|---|---|---|
+| Shared overhead avatar | Repeatedly rasterized the same 64×64 SVG | Lazily cache a pixel-only source at 256×256 or higher when the actual device transform requires it | Draw rectangle remains (−26, −26, 52, 52) world units |
+| Front avatar and costumes | Repeated SVG draws for each projection and player color | Share the same bounded cache for small SVGs; retain each original source and destination rectangle | Front avatar remains a 96×96 projection; all costume anchors, proportions and colors are unchanged |
+| Punch-v2 | Cropped the 1536×112 SVG atlas into its original 16 frames | Unchanged; large images and atlas crops bypass this cache | Original 96×112 cells, destination (−39, −52, 78, 91), 480 ms visual timeline and hit geometry |
+
+Cache density is at least four pixels per intrinsic SVG unit and rounds upward
+to a power of two covering the largest singular value of the complete
+source-to-device transform. Rotation, unequal scaling, high DPR and enlarged
+destinations therefore cannot select a texture smaller than their pixel demand.
+Only drawn images are rasterized; entries reuse their highest existing density.
+The cache retains at most 128 entries and 8,388,608 pixels (32 MiB of RGBA data),
+releasing older bitmaps as needed. A failed or over-budget allocation uses the
+original SVG rather than reducing its resolution.
+
+Readback into a separate pixel-only surface prevents WebKit from replaying the
+SVG commands on later frames. In a local same-page CHICKENS four-player A/B
+probe, draining the queue after 45 draws fell from 1,139 / 1,060 ms to 49 / 39 ms;
+35 completed-frame samples gave p95 values of 84 / 54 ms before and 59 / 39 ms
+after. These are diagnostic measurements on the local WebKit runner, not iPad
+FPS claims or a replacement for the unchanged CI performance gate. Full-DPR
+before/after images retain the artwork; edge antialiasing is not pixel-identical.

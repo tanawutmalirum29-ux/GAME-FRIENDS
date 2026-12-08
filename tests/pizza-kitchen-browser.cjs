@@ -2,6 +2,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const playwright=require('playwright'),name=process.env.BOARD_BROWSER||'chromium';
+const {waitForSvgAssets}=require('./helpers/svg-readiness.cjs');
 const root=path.resolve(__dirname,'..'),out=process.env.PIZZA_SCREENSHOTS||'/tmp/game-friends-board/pizza-kitchen';
 const hook='window.__pizzaView={startRound,addLocal,returnToLobby,drawGame,get round(){return round},get players(){return players}};requestAnimationFrame(animate);\n})();';
 const server=http.createServer((req,res)=>{
@@ -58,16 +59,17 @@ const server=http.createServer((req,res)=>{
    },n);
    assert.equal(info.players,n);assert.equal(info.chefs,n);
    await decode();
-   // Newly assigned hats recolor SVGs asynchronously. Wait for actual browser
-   // decode completion instead of asserting on an intermediate loading frame.
+   // Include roster hats whose async master fetch has not assigned src yet,
+   // then require browser decoding inside the original 5s readiness deadline.
    try{
-    await page.waitForFunction(()=>__svgImages.filter(i=>i.src.startsWith('data:image/svg+xml'))
-      .every(i=>i.complete&&i.naturalWidth>0),null,{polling:50,timeout:5000});
+    await waitForSvgAssets(page,'__pizzaView');
    }catch(error){
     // Keep the strict barrier and report the failing image root, not the full URI.
-    const pending=await page.evaluate(()=>__svgImages.filter(i=>i.src.startsWith('data:image/svg+xml')&&(!i.complete||!i.naturalWidth)).map(i=>({complete:i.complete,naturalWidth:i.naturalWidth,root:decodeURIComponent(i.src.slice(i.src.indexOf(',')+1)).split('>')[0].slice(0,240)})));
+    const pending=await page.evaluate(()=>__svgImages.filter(i=>!i.complete||!i.naturalWidth).map(i=>({complete:i.complete,naturalWidth:i.naturalWidth,root:i.src.startsWith('data:')?decodeURIComponent(i.src.slice(i.src.indexOf(',')+1)).split('>')[0].slice(0,240):i.src})));
     console.error('PIZZA SVG readiness failure',JSON.stringify({n,pending}));throw error;
    }
+   // RAF is disabled, so present the newly decoded costumes explicitly.
+   await page.evaluate(()=>__pizzaView.drawGame(1.2));
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight),true,'HOST fits the screen');
    if(n===4||n===12){
     // Pick up with authoritative rules, then carry left, right and back toward

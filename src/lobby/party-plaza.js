@@ -64,7 +64,9 @@ function loadScene(){
  loading=Promise.all([zoneLoad,loadArt()]).then(()=>{
   if(!image||!image.naturalWidth)throw Error('Party Plaza scene did not decode');
   loaded=true;sceneAttempts=0;
-  paint(); // Paint the finished map BEFORE removing the transition curtain.
+  // A round may already have replaced the lobby while its SVG was decoding.
+  // Defer that hidden scene's raster work until the lobby is shown again.
+  if(active)paint(); // Paint the finished map BEFORE removing the transition curtain.
   callbacks.ready?.();
  }).catch(error=>{
   loaded=false;image=null;
@@ -126,7 +128,8 @@ function setActive(value){
  if(active){
   initialize();
   positionCenterQr();
-  if(!loaded&&!loading&&sceneRetryTimer===null)void loadScene();
+  if(loaded)paint();
+  else if(!loading&&sceneRetryTimer===null)void loadScene();
  }else if(sceneRetryTimer!==null){clearTimeout(sceneRetryTimer);sceneRetryTimer=null;}
 }
 function getSpawn(slot){return layout.spawnPoints[(slot%layout.spawnPoints.length+layout.spawnPoints.length)%layout.spawnPoints.length]||{x:480,y:327};}

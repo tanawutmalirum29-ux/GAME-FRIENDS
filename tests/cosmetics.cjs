@@ -97,6 +97,29 @@ for(const item of catalog.items.filter(x=>x.id!=='none')){
 }
 assert.equal(C.drawTop(ctx,{cosmetic:'none',color:'#c62222'}),false);
 assert.equal(C.drawTop(ctx,{cosmetic:'../../../attack',color:'#c62222'}),false);
+{
+ const requests=[],draws=[],raster={kind:'pixel-copy'};
+ const target={drawImage:(image,...rect)=>draws.push({image,rect})};
+ scope.window.PartyPlayerAvatar={rasterFor:(context,image,w,h)=>{
+  requests.push({context,image,w,h});return raster;
+ }};
+ const p={cosmetic:'shades-white-beard',color:'#36d9e5'},spec=C.ASSETS[p.cosmetic];
+ const top=C.imageFor(p,'top'),front=C.imageFor(p,'front');
+ assert.equal(C.drawTop(target,p),true);
+ assert.equal(requests[0].context,target);assert.equal(requests[0].image,top);
+ assert.deepEqual([requests[0].w,requests[0].h],Array.from(spec.top).slice(2));
+ assert.equal(draws[0].image,raster);assert.deepEqual(draws[0].rect,Array.from(spec.top));
+ assert.equal(C.drawFront(target,p,200,100,60),true);
+ const scale=60/96;
+ assert.equal(requests[1].image,front);
+ assert.deepEqual([requests[1].w,requests[1].h],[spec.front[2]*scale,spec.front[3]*scale]);
+ assert.equal(draws[1].image,raster);
+ assert.deepEqual(draws[1].rect,[200+spec.front[0]*scale,100+spec.front[1]*scale,spec.front[2]*scale,spec.front[3]*scale]);
+ assert.equal(C.imageFor(p,'top'),top,'raster drawing does not replace the public SVG image');
+ assert.equal(C.imageFor(p,'front'),front);
+ delete scope.window.PartyPlayerAvatar;
+ C.drawTop(target,p);assert.equal(draws.at(-1).image,top,'standalone cosmetics retain their original SVG fallback');
+}
 vm.runInContext(read('player-avatar.js'),scope,{filename:'player-avatar.js'});
 const calls=[];
 const canvas=new Proxy({},{

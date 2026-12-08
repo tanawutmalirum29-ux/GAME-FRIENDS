@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const playwright=require('playwright'),name=process.env.BOARD_BROWSER||'chromium';
 const {canvasDiagnostics}=require('./helpers/canvas-diagnostics.cjs');
+const {waitForSvgAssets}=require('./helpers/svg-readiness.cjs');
 const root=path.resolve(__dirname,'..'),out=process.env.FARM_ICE_SCREENSHOTS||'/tmp/game-friends-board/farm-ice';
 const hook='window.__farmView={startRound,addLocal,returnToLobby,drawGame,renderLeaderboard,get round(){return round},get players(){return players}};requestAnimationFrame(animate);\n})();';
 const server=http.createServer((req,res)=>{
@@ -23,7 +24,7 @@ const server=http.createServer((req,res)=>{
   const context=await browser.newContext({viewport:{width:1440,height:900},deviceScaleFactor:2});
   await context.route('https://**/*',route=>route.fulfill({body:'',contentType:'text/javascript'}));
   await context.addInitScript(()=>{
-   window.requestAnimationFrame=()=>0;window.__farmImages=[];window.__farmSurfaces=0;
+   window.requestAnimationFrame=()=>0;window.__svgImages=window.__farmImages=[];window.__farmSurfaces=0;
    const NativeImage=window.Image;window.Image=class extends NativeImage{constructor(...args){super(...args);__farmImages.push(this);}};
    if(window.OffscreenCanvas){const Native=window.OffscreenCanvas;window.OffscreenCanvas=class extends Native{constructor(...args){super(...args);__farmSurfaces++;}};}
   });
@@ -45,13 +46,25 @@ const server=http.createServer((req,res)=>{
    return result;
   });
   for(const a of assets){assert.ok(a.visible>3000,a.kind+' has a visible body');assert.ok(a.colors>50,a.kind+' rasterizes its shading');}
-  async function decode(){await page.evaluate(async()=>{
+  async function decode(){
+   await page.evaluate(async()=>{
    for(let pass=0;pass<2;pass++){
     __farmView.drawGame(1.5);
     await Promise.all(__farmImages.filter(i=>i.src.startsWith('data:image/svg+xml')).map(i=>i.decode()));
    }
-   __farmView.renderLeaderboard();__farmView.drawGame(1.5);
-  });}
+   });
+   // Costume fetches can leave a newly added player's Image.src blank during
+   // the two draw passes. Wait for the whole current roster, then repaint.
+   try{await waitForSvgAssets(page,'__farmView');}
+   catch(error){
+    const pending=await page.evaluate(()=>__farmImages.map((image,id)=>({image,id,state:window.__qaSvgDecodeStates?.get(image)}))
+     .filter(({image,state})=>!image.src||!image.complete||!image.naturalWidth||state?.error||state&&!state.decoded)
+     .map(({image,id,state})=>({id,complete:image.complete,naturalWidth:image.naturalWidth,decoded:state?.decoded,error:state?.error,
+      source:image.src.startsWith('data:')?decodeURIComponent(image.src).slice(0,400):image.src})));
+    console.error('FARM/ICE SVG readiness failure '+name+' '+JSON.stringify(pending));throw error;
+   }
+   await page.evaluate(()=>{__farmView.renderLeaderboard();__farmView.drawGame(1.5);});
+  }
   async function assertSafeScene(){
    const v=await page.evaluate(()=>{
     const canvas=document.getElementById('arena'),v=FarmIceArt.viewport(canvas.getContext('2d'));

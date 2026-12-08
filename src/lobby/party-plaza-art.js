@@ -17,7 +17,10 @@ function sceneUrl(){
   const encoded=chunks.map(x=>x.trim()).join('');
   if(encoded.length!==18048)throw Error('Incomplete Party Plaza art');
   const compressed=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
-  const svg=await new Response(new Blob([compressed]).stream().pipeThrough(
+  // Blob.stream() can start a WebKit internal blob fetch during page teardown.
+  // Stream the same owned bytes directly so reload/navigation needs no blob URL.
+  const input=new Response(compressed).body;
+  const svg=await new Response(input.pipeThrough(
    new DecompressionStream('gzip'))).text();
   if(!svg.includes('<svg')||!svg.includes('viewBox="0 0 960 540"'))
    throw Error('Party Plaza original SVG invalid');
