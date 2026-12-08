@@ -155,10 +155,77 @@ function svgImage(svg,key){
  cache.set(key,img);return img;
 }
 function imageFor(color,pose='idle'){
- return svgImage(svgFor(color,pose),safeColor(color)+'/top/'+poseKey(pose));
+ const key=safeColor(color)+'/top/'+poseKey(pose);
+ return cache.get(key)||svgImage(svgFor(color,pose),key);
 }
 function imageForFront(color){
- return svgImage(svgForFront(color),safeColor(color)+'/front');
+ const key=safeColor(color)+'/front';
+ return cache.get(key)||svgImage(svgForFront(color),key);
+}
+// Only sprites actually drawn acquire pixels. Keep one highest-density image
+// per source and bound retained textures to 8M pixels (~32 MiB), 128 entries.
+const rasters=new Map(),rasterFailures=new WeakMap();
+const RASTER_PIXELS=8*1024*1024,RASTER_COUNT=128;
+let rasterPixels=0;
+function discardRaster(image){
+ const entry=rasters.get(image);if(!entry)return;
+ rasters.delete(image);rasterPixels-=entry.pixels;
+ try{entry.source.close?.();}catch{}
+}
+function spriteSurface(w,h){
+ const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(w,h):
+  typeof document!=='undefined'?document.createElement('canvas'):null;
+ if(canvas){canvas.width=w;canvas.height=h;}
+ return canvas;
+}
+function rasterFor(ctx,image,w,h){
+ if(!image||!image.complete||!(image.naturalWidth>0&&image.naturalHeight>0)||
+    image.naturalWidth>512||image.naturalHeight>512||
+    !Number.isFinite(w)||!Number.isFinite(h)||w===0||h===0)return image;
+ const src=String(image.src||''),nw=image.naturalWidth,nh=image.naturalHeight;
+ if(!/^data:image\/svg\+xml(?:;|,)|^[^?#]*\.svg(?:[?#]|$)/i.test(src))return image;
+ let tr;try{tr=ctx?.getTransform?.();}catch{return image;}
+ if(!tr||![tr.a,tr.b,tr.c,tr.d].every(Number.isFinite))return image;
+ // Largest singular value of the complete source-to-device-pixel matrix.
+ // Apply the two destination dimensions separately: rotated, unequal scales
+ // and tall costume viewBoxes must not undersample either source axis.
+ const a=tr.a*Math.abs(w)/nw,b=tr.b*Math.abs(w)/nw,
+  c=tr.c*Math.abs(h)/nh,d=tr.d*Math.abs(h)/nh;
+ const sum=a*a+b*b+c*c+d*d,det=a*d-b*c;
+ const needed=Math.sqrt((sum+Math.sqrt(Math.max(0,sum*sum-4*det*det)))/2);
+ if(!Number.isFinite(needed))return image;
+ // Power-of-two buckets are stable as avatars rotate. Ignore only floating
+ // point roundoff at an exact bucket boundary; retain at least 4x the SVG.
+ const density=2**Math.ceil(Math.log2(Math.max(4,needed))-1e-10);
+ let entry=rasters.get(image);
+ if(entry&&(entry.src!==src||entry.nw!==nw||entry.nh!==nh)){discardRaster(image);entry=null;}
+ if(entry&&entry.density>=density){
+  rasters.delete(image);rasters.set(image,entry);return entry.source;
+ }
+ const failed=rasterFailures.get(image);
+ if(failed&&failed.src===src&&failed.nw===nw&&failed.nh===nh&&density>=failed.density)return image;
+ const pw=Math.ceil(nw*density),ph=Math.ceil(nh*density),pixels=pw*ph;
+ const fail=()=>{rasterFailures.set(image,{src,nw,nh,density});return image;};
+ if(!Number.isFinite(pixels)||pixels>RASTER_PIXELS)return fail();
+ // Release replaced/least-recently-used bitmaps before allocating more pixels.
+ discardRaster(image);
+ while(rasters.size&&(rasters.size>=RASTER_COUNT||rasterPixels+pixels>RASTER_PIXELS))
+  discardRaster(rasters.keys().next().value);
+ try{
+  const canvas=spriteSurface(pw,ph),g=canvas?.getContext?.('2d');
+  if(!g)return fail();
+  g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
+  g.drawImage(image,0,0,pw,ph);
+  // A separate pixel-only surface discards deferred SVG vector commands.
+  // Never clear the drawn source before the readback and pixel copy succeed.
+  const data=g.getImageData(0,0,pw,ph),flat=spriteSurface(pw,ph),copy=flat?.getContext?.('2d');
+  if(!copy)return fail();
+  copy.putImageData(data,0,0);
+  let source=flat;
+  try{if(typeof flat.transferToImageBitmap==='function')source=flat.transferToImageBitmap();}catch{}
+  entry={src,nw,nh,density,source,pixels};rasters.set(image,entry);rasterPixels+=pixels;
+  return source;
+ }catch{return fail();}
 }
 function preload(players){
  // Preload idle/walk/portrait synchronously only. Deferred punch images would
@@ -202,7 +269,7 @@ function draw(ctx,p,opts={}){
   punchDrawn.add(p);
  }else{
   const img=imageFor(color,pose);
-  if(img&&img.complete&&img.naturalWidth)ctx.drawImage(img,-26,-26,52,52);
+  if(img&&img.complete&&img.naturalWidth)ctx.drawImage(rasterFor(ctx,img,52,52),-26,-26,52,52);
   else drawFallback(ctx,color,pose);
   // Never draw the old line from the face on top of the fallback arm.
   if(punchFrame>=0)punchDrawn.add(p);
@@ -225,7 +292,7 @@ function draw(ctx,p,opts={}){
 function drawFront(ctx,p,x,y,size=60){
  const color=typeof p==='string'?p:p?.color,im=imageForFront(color);
  ctx.save();
- if(im&&im.complete&&im.naturalWidth)ctx.drawImage(im,x-size/2,y-size/2,size,size);
+ if(im&&im.complete&&im.naturalWidth)ctx.drawImage(rasterFor(ctx,im,size,size),x-size/2,y-size/2,size,size);
  else{
   // The body fallback uses portrait-local coordinates; restore them before
   // drawing accessories, whose anchors are expressed in screen coordinates.
@@ -236,7 +303,7 @@ function drawFront(ctx,p,x,y,size=60){
  if(p&&typeof p==='object')window.PartyCosmetics?.drawFront?.(ctx,p,x,y,size);
  ctx.restore();
 }
-window.PartyPlayerAvatar=Object.freeze({draw,drawFront,imageFor,imageForFront,svgFor,svgForFront,heading,costumeFor,COSTUMES,preload,
+window.PartyPlayerAvatar=Object.freeze({draw,drawFront,imageFor,imageForFront,rasterFor,svgFor,svgForFront,heading,costumeFor,COSTUMES,preload,
  punchFrameFor,punchFrameAtMs,punchImageFor,punchSvgFor,punchHeading,consumePunchDrawn,loadPunchAtlas});
  // Fetch atlas text early on HTTP hosts (no Image decoding until actually punching).
  if(typeof location!=='undefined'&&/^https?:$/.test(location.protocol))loadPunchAtlas();

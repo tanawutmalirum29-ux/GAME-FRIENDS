@@ -46,6 +46,19 @@ const allNodeTypes=new Map(Object.entries(map.nodes).map(([id,n])=>[id,n.type]))
 assert.equal(allNodeTypes.get('n42'),'lucky');
 assert.equal(allNodeTypes.get('n43'),'sword');
 assert.equal(allNodeTypes.get('n44'),'sword');
+for(const [id,type] of Object.entries({xmw_7:'movement',h4:'lucky',xacb_1:'movement',s5:'healing',m4:'healing'})){
+ assert.equal(map.nodes[id].type,type);
+ assert.equal(D.newNodes.find(n=>n.id===id).type,type,'painted and playable tile agree');
+ assert.equal(map.luckyTileIds.includes(id),type==='lucky');
+}
+for(const n of Object.values(map.nodes)){
+ if(n.type==='healing')assert.equal(n.effects.hp,20,'inspector shows real healing at '+n.id);
+ if(n.type==='danger')assert.equal(n.effects.hp,-35,'inspector shows real damage at '+n.id);
+ if(n.type==='lucky'){
+  assert.equal(n.effects.item,true);
+  assert.ok(n.nextNodes.every(id=>map.nodes[id].type!=='lucky'),'consecutive stars at '+n.id);
+ }
+}
 // Verify the actual canonical scene renderer can draw its 17 island layers on a
 // canvas-like host without affecting the map graph or the game simulation.
 let saves=0,restores=0;
@@ -71,4 +84,23 @@ assert.equal(typeof effects.draw,'function');
 effects.draw(g,{x:0,y:0,w:7350,h:5800,zoom:.2},10);
 assert.equal(saves,restores,'FX layer must restore Canvas state');
 assert.equal(M.validate(map),true);
+// Use the assembled 302-node map, including its bridges, rather than only
+// driving the base graph. Feed a completed minigame ranking between rounds.
+for(const file of ['board-dice','board-items','board-bots','board-minigame','board-party'])
+ vm.runInContext(fs.readFileSync('src/board-party/runtime/'+file+'.js','utf8'),ctx);
+const party=ctx.window.BoardParty;
+for(const count of [1,6,7,12]){
+ const roster=Array.from({length:count},(_,i)=>({id:'p'+i,name:'Bot '+i,isBot:true}));
+ const session=party.create(roster,{seed:73129,rng:M.random(73129)});
+ assert.equal(Object.keys(session.map.nodes).length,302);
+ for(let i=0;i<100000&&session.phase!=='finished';i++){
+  party.update(session,.1);
+  if(session.phase==='minigame_pending'){
+   party.minigameStarted(session,'fruit_memory');
+   party.minigameEnded(session,session.players.map((p,i)=>({id:p.id,rank:i+1})));
+  }
+ }
+ assert.equal(session.phase,'finished','expedition finishes with '+count+' bots');
+ assert.equal(session.players.find(p=>p.id===session.winnerIds[0]).currentNodeId,map.finishId);
+}
 console.log('BOARD canonical PASS: 302 nodes, 17 islands, 15 new bridges, canonical main and tile types preserved, loops and Phase 5 renderer');

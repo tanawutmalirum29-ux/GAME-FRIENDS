@@ -98,6 +98,140 @@ assert.match(shock,/ctx\.arc\(p\.x,p\.y,C\.avatarRadius/,
  'displayed full-body blast marker uses exact physics centre');
 console.log('TOP-DOWN AVATAR PASS: overhead SVG, four directions, centred foot anchor, theme ghosts, renderer reuse');
 
+function rasterHarness(options={}){
+ const surfaces=[],bitmaps=[],closed=[];let attempts=0,livePixels=0,peakPixels=0;
+ class LoadedImage {
+  constructor(){this.complete=true;this.naturalWidth=64;this.naturalHeight=64;}
+  set src(value){
+   this._src=value;
+   if(value.startsWith('data:image/svg+xml')){
+    const svg=decodeURIComponent(value.slice(value.indexOf(',')+1));
+    this.naturalWidth=Number(svg.match(/\bwidth="(\d+)"/)?.[1]||64);
+    this.naturalHeight=Number(svg.match(/\bheight="(\d+)"/)?.[1]||64);
+   }
+  }
+  get src(){return this._src;}
+ }
+ class Surface {
+  constructor(w=0,h=0){
+   attempts++;if(options.fail==='allocation')throw Error('allocation failed');
+   this.width=w;this.height=h;this.painted=false;surfaces.push(this);
+   if(options.transfer!==false)this.transferToImageBitmap=()=>{
+    if(options.fail==='transfer')throw Error('transfer failed');
+    assert.equal(this.painted,true,'bitmap contains the successful pixel copy');
+    const width=this.width,height=this.height;
+    const bitmap={width,height,closed:false,close(){
+     assert.equal(this.closed,false,'bitmap closed once');this.closed=true;closed.push(this);livePixels-=width*height;
+    }};
+    bitmaps.push(bitmap);livePixels+=width*height;peakPixels=Math.max(peakPixels,livePixels);this.painted=false;return bitmap;
+   };
+  }
+  getContext(){
+   if(options.fail==='context')return null;
+   return {drawImage:()=>{this.painted=true;},
+    getImageData:()=>{if(options.fail==='read')throw Error('readback failed');assert.equal(this.painted,true);return {pixels:true};},
+    putImageData:()=>{if(options.fail==='write')throw Error('pixel copy failed');this.painted=true;}};
+  }
+ }
+ const sandbox={window:{},Image:LoadedImage};
+ if(options.document)sandbox.document={createElement:()=>new Surface()};else sandbox.OffscreenCanvas=Surface;
+ vm.runInNewContext(avatarSource,sandbox,{filename:'player-avatar.js'});
+ const svg=(id,w=64,h=64)=>({src:'./qa-'+id+'.svg',complete:true,naturalWidth:w,naturalHeight:h});
+ return {avatar:sandbox.window.PartyPlayerAvatar,sandbox,svg,surfaces,bitmaps,closed,
+  get attempts(){return attempts;},get livePixels(){return livePixels;},get peakPixels(){return peakPixels;}};
+}
+{
+ const h=rasterHarness(),img=h.svg('turning'),mat={a:3,b:0,c:0,d:3},g={getTransform:()=>mat};
+ h.avatar.preload([{color:'#ff628c'}]);assert.equal(h.attempts,0,'preloading unused poses never rasterizes them');
+ const small=h.avatar.rasterFor(g,img,64,64);
+ assert.deepEqual([small.width,small.height],[256,256],'small sprites retain at least 4x authored detail');
+ mat.a=mat.d=8;
+ const sharp=h.avatar.rasterFor(g,img,64,64);
+ assert.deepEqual([sharp.width,sharp.height],[512,512],'higher Host DPR increases backing detail');
+ assert.equal(small.closed,true,'lower density bitmap released after upgrade');
+ const warm=h.attempts;
+ for(const angle of [0,.1,.7,1.2,Math.PI,5.9]){
+  Object.assign(mat,{a:8*Math.cos(angle),b:8*Math.sin(angle),c:-8*Math.sin(angle),d:8*Math.cos(angle)});
+  assert.equal(h.avatar.rasterFor(g,img,64,64),sharp,'rotation reuses the full-density bitmap');
+ }
+ Object.assign(mat,{a:1,b:0,c:0,d:1});
+ assert.equal(h.avatar.rasterFor(g,img,64,64),sharp,'a lower-density view reuses the sharper entry');
+ assert.equal(h.attempts,warm,'steady turns and scale changes allocate nothing');
+ img.src='./qa-recolored.svg';const recolored=h.avatar.rasterFor(g,img,64,64);
+ assert.notEqual(recolored,sharp);assert.equal(sharp.closed,true,'changed source URL invalidates the old color');
+ const tall=h.svg('portrait',64,128);Object.assign(mat,{a:1,b:0,c:0,d:12});
+ const narrow=h.avatar.rasterFor(g,tall,64,16);
+ assert.deepEqual([narrow.width,narrow.height],[256,512],'destination width and height enter the density calculation separately');
+ Object.assign(mat,{a:4,b:0,c:4,d:4});
+ const sheared=h.avatar.rasterFor(g,h.svg('shear'),64,64);
+ assert.deepEqual([sheared.width,sheared.height],[512,512],'singular scale protects skewed sprites beyond either column norm');
+}
+{
+ const h=rasterHarness(),g={getTransform:()=>({a:1,b:0,c:0,d:1})},images=[];
+ for(let i=0;i<128;i++){const img=h.svg('tiny-'+i,1,1);images.push(img);h.avatar.rasterFor(g,img,1,1);}
+ const first=h.bitmaps[0],second=h.bitmaps[1];h.avatar.rasterFor(g,images[0],1,1);
+ h.avatar.rasterFor(g,h.svg('tiny-128',1,1),1,1);
+ assert.equal(first.closed,false,'recently used entries stay cached');assert.equal(second.closed,true,'least recently used entry evicted at 128');
+ assert.equal(h.bitmaps.filter(b=>!b.closed).length,128);
+ const pixels=rasterHarness();
+ for(let i=0;i<9;i++)pixels.avatar.rasterFor(g,pixels.svg('large-'+i,256,256),256,256);
+ assert.equal(pixels.livePixels,8*1024*1024);assert.ok(pixels.peakPixels<=8*1024*1024,'retained pixels remain bounded during eviction');
+ assert.equal(pixels.closed.length,1,'pixel budget evicts before count budget');
+}
+for(const failure of ['allocation','context','read','write']){
+ const options={fail:failure},h=rasterHarness(options),img=h.svg(failure),g={getTransform:()=>({a:3,b:0,c:0,d:3})};
+ assert.equal(h.avatar.rasterFor(g,img,52,52),img,'failed raster keeps original SVG');
+ const tried=h.attempts;
+ for(let i=0;i<20;i++)assert.equal(h.avatar.rasterFor(g,img,52,52),img);
+ assert.equal(h.attempts,tried,'failed source is not retried on every frame');
+ if(failure==='write')assert.equal(h.surfaces[0].painted,true,'failed copy never clears the painted source');
+ options.fail=null;img.src='./qa-retry-'+failure+'.svg';
+ assert.notEqual(h.avatar.rasterFor(g,img,52,52),img,'new source can recover');
+}
+for(const options of [{fail:'transfer'},{transfer:false,document:true}]){
+ const h=rasterHarness(options),img=h.svg('canvas-fallback'),g={getTransform:()=>({a:3,b:0,c:0,d:3})};
+ const result=h.avatar.rasterFor(g,img,52,52);
+ assert.equal(result,h.surfaces[1],'pixel-only Canvas is the bitmap fallback');assert.equal(result.painted,true);
+ assert.equal(h.avatar.rasterFor(g,img,52,52),result);assert.equal(h.attempts,2);
+}
+{
+ const h=rasterHarness(),island=h.svg('island',512,512),mat={a:3,b:0,c:0,d:3},g={getTransform:()=>mat};
+ const bitmap=h.avatar.rasterFor(g,island,512,512);
+ assert.deepEqual([bitmap.width,bitmap.height],[2048,2048],'512px SVG retains four-times detail at full Host DPR');
+ const warm=h.attempts;
+ for(const size of [480,360,128,32])assert.equal(h.avatar.rasterFor(g,island,size,size),bitmap,'shrinking art reuses its original sharp pixels');
+ assert.equal(h.attempts,warm,'shrinking never allocates another texture');
+ mat.a=mat.d=8;
+ for(let i=0;i<10;i++)assert.equal(h.avatar.rasterFor(g,island,512,512),island,'higher DPR beyond the pixel budget keeps the original vector');
+ assert.equal(h.attempts,warm,'oversized 512px source is not retried or downsampled');
+ mat.a=mat.d=3;assert.equal(h.avatar.rasterFor(g,island,512,512),bitmap);
+ const overLimit=h.svg('unbounded',513,512);
+ assert.equal(h.avatar.rasterFor(g,overLimit,513,512),overLimit,'larger artwork remains SVG');
+ assert.equal(h.attempts,warm);
+}
+{
+ const h=rasterHarness(),img=h.svg('oversized',256,256),mat={a:32,b:0,c:0,d:32},g={getTransform:()=>mat};
+ for(let i=0;i<20;i++)assert.equal(h.avatar.rasterFor(g,img,256,256),img);
+ assert.equal(h.attempts,0,'oversized textures always keep SVG without allocation attempts');
+ mat.a=mat.d=1;assert.notEqual(h.avatar.rasterFor(g,img,256,256),img,'a later affordable scale can be cached');
+ const count=h.attempts,atlas=h.svg('punch-atlas',1536,112);
+ assert.equal(h.avatar.rasterFor(g,atlas,78,91),atlas);assert.equal(h.attempts,count,'large/cropped atlas stays native SVG');
+}
+console.log('AVATAR RASTER PASS: full DPR, rotation reuse, source invalidation, pixel/count LRU bounds and safe failure fallbacks');
+
+// A genuinely loaded punch atlas retains its original source crop and world
+// rectangle; it never enters the small-sprite raster cache.
+(async()=>{
+ const h=rasterHarness();h.sandbox.fetch=async()=>({ok:true,text:async()=>fs.readFileSync('assets/animations/punch-v2/punch-strip.svg','utf8')});
+ await h.avatar.loadPunchAtlas();
+ const {ctx,calls}=probe(),actor={...p,attackRemaining:.29,attackFacing:{x:1,y:0}};
+ h.avatar.draw(ctx,actor,{label:false});
+ const body=calls.find(c=>c[0]==='drawImage');
+ assert.deepEqual(body.slice(2),[7*96,0,96,112,-39,-52,78,91],'loaded atlas preserves the nine-argument crop');
+ assert.equal(body[1],h.avatar.punchImageFor(p.color));assert.equal(h.attempts,0);
+ console.log('PUNCH RASTER ISOLATION PASS: decoded atlas retains its original cropped SVG draw');
+})().catch(error=>{console.error(error);process.exitCode=1;});
+
 // Every seat and every legacy costume resolves to the same clean mask, no hats.
 for(let id=1;id<=12;id++){
  const player={id:'p'+id,color:'#ff628c',costume:'pharaoh'};

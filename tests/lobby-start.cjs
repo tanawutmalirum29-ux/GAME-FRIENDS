@@ -264,4 +264,58 @@ assert.match(boardLoading,/showTransitionLoading\('board'/,'board creates a load
 assert.match(boardLoading,/drawGame\(graphicsClock\);/,'board paints the first full frame before revealing it');
 assert.match(boardLoading,/setTimeout\(\(\)=>hideTransitionLoading\('board'\),150\)/,
  'suspended requestAnimationFrame cannot strand the board loading curtain');
-console.log('LOBBY START PASS: votes, bot quorum, A toggle, UI cleanup, 12 distinct player colors and legacy migration');
+// A slow lobby SVG may finish after a minigame has started. Keep its readiness
+// notification, but do not rasterize an invisible scene over the active game.
+(async()=>{
+ const loadSource=plazaLoading.slice(plazaLoading.indexOf('function loadScene(){'),plazaLoading.indexOf('async function loadArt(){'));
+ const activeSource=plazaLoading.slice(plazaLoading.indexOf('function setActive(value){'),plazaLoading.indexOf('function getSpawn('));
+ for(const stayActive of [false,true]){
+  const events=[];let finishArt,fetches=0;
+  const artReady=new Promise(resolve=>{finishArt=resolve;});
+  const context={active:true,loaded:false,loading:null,image:null,layout:null,sceneAttempts:0,sceneRetryTimer:null,
+   playerCache:[],hostKeys:new Set(),console,setTimeout,clearTimeout,
+   initialize:()=>{},positionCenterQr:()=>{},paint:()=>events.push('paint'),
+   callbacks:{ready:()=>events.push('ready')},window:{PartyPlazaArt:{reset:()=>{}}},
+   fetch:async()=>{fetches++;return {ok:true,json:async()=>({world:{width:960,height:540},obstacles:[],zones:[],spawnPoints:[]})};}
+  };
+  context.loadArt=async()=>{await artReady;context.image={naturalWidth:960};};
+  vm.createContext(context);vm.runInContext(loadSource+'\n'+activeSource,context);
+  const pending=context.loadScene();
+  if(!stayActive)context.setActive(false);
+  finishArt();await pending;
+  assert.equal(context.loaded,true,'a decoded hidden lobby remains ready');
+  assert.equal(context.loading,null,'the asynchronous load completes normally');
+  assert.deepEqual(events,stayActive?['paint','ready']:['ready'],
+   'only a visible lobby paints before its readiness callback');
+  context.setActive(false);context.setActive(true);
+  assert.equal(events.at(-1),'paint','returning to a ready lobby paints immediately');
+  assert.equal(events.filter(event=>event==='paint').length,stayActive?2:1);
+  assert.equal(fetches,1,'returning reuses the decoded scene without another load');
+ }
+ // Preserve every authored SVG byte while avoiding the Blob stream that can
+ // issue an internal WebKit URL request during a quick reload/navigation.
+ const chunks=Array.from({length:5},(_,i)=>fs.readFileSync(path.join(root,'src/lobby/art/scene-'+String(i+1).padStart(2,'0')+'.b64'),'utf8').trim());
+ const expectedSvg=require('node:zlib').gunzipSync(Buffer.from(chunks.join(''),'base64')).toString('utf8')
+  .replace(/<g id="ready-platform">[\s\S]*?<\/g>/,'');
+ let failChunk=true,artFetches=0;
+ const artContext={window:{},Response,DecompressionStream,Uint8Array,
+  atob:value=>Buffer.from(value,'base64').toString('binary'),
+  Blob:class{constructor(){throw Error('Lobby decompression must not create a Blob');}},
+  fetch:async url=>{
+   artFetches++;
+   if(failChunk&&url.endsWith('scene-03.b64'))return {ok:false,status:503};
+   return {ok:true,text:async()=>fs.readFileSync(path.join(root,url),'utf8')};
+  }
+ };
+ vm.createContext(artContext);vm.runInContext(artLoading,artContext);
+ const art=artContext.window.PartyPlazaArt;
+ await assert.rejects(art.sceneUrl(),/Missing Party Plaza art: 503/,'a failed chunk is reported');
+ failChunk=false;
+ const first=art.sceneUrl(),second=art.sceneUrl();
+ assert.equal(first,second,'concurrent callers share the same retry');
+ const expectedUrl='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(expectedSvg);
+ assert.equal(await first,expectedUrl,'byte-stream decompression preserves the complete authored SVG');
+ assert.equal(await art.sceneUrl(),expectedUrl);assert.equal(artFetches,10,'a decoded scene is reused without refetching');
+ art.reset();assert.equal(await art.sceneUrl(),expectedUrl);assert.equal(artFetches,15,'reset permits a complete lossless reload');
+ console.log('LOBBY START PASS: votes, bot quorum, A toggle, UI cleanup, 12 distinct player colors, legacy migration, deferred hidden-scene rendering and lossless reload-safe art');
+})().catch(error=>{console.error(error);process.exitCode=1;});

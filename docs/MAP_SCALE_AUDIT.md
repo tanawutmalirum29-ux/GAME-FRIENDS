@@ -96,6 +96,10 @@ The longer forward/back silhouette is decorative mount overhang needed for an ov
 
 ### Previous map scale decisions
 
+FRUIT MEMORY bots previously aimed for the exact centre of an 80-unit tile. They now choose a point 20–60 units along each tile axis and can keep their footing if already there. Both board tiers use the same 13-unit body radius and 10-unit foot radius. The 6-unit stopping tolerance leaves at least 14 units to the nearest edge on arrival before player contact. `tests/fruit-memory.cjs` covers both tier sizes, memory on bot takeover and movement to a guessed tile.
+
+On the 302-tile BOARD PARTY map, the nearest pair of tile centres measures 116.4 world units both before and after the Meadow bridge changes. Each of the two crossing centres now clears every adjacent tile by at least 95 world units, allowing the full 88-unit deck to pass underneath. The measured route lengths, tile placements and regression coverage are recorded in [the Winter Expedition layout](board-party-layout.md).
+
 | Engine | Before | After / decision | Underlying reason / invariant |
 |---|---|---|---|
 | **FRUIT MEMORY** | 4×4 and 5×5 both 400×400; cells 100 vs 80; board origin (280,104) in both | **Fixed:** 4×4 = 320×320, (320,110); 5×5 = 400×400, (280,70); both tile=80, hit radius=13 | Prior 4×4 tile/actor ratio drift. Spawn, feet, bots all already derive from board. Panels are visible through prestart; countdown movement exists already. |
@@ -229,3 +233,114 @@ Do not merge until `verify.yml` tests and browser checks finish without failures
 - Regression coverage checks off-centre reverse continuity, diagonal 75-degree forward entry/progress, and road/arrow geometry parity.
 
 - The n3 Y-fork now uses the standard straight graph-edge deck in both cached high-detail and low-memory scenery paths; there is no special visual curve offset from the movement centreline.
+
+### 2026-12-08 — Preserve complete frames and original glow during rendering repair
+
+| Area | Before this repair | After | Unchanged contract |
+|---|---|---|---|
+| PARTY PLAZA backdrop | Replayed the full scene SVG on every walking tick | Rasterize once at the exact backing-canvas width and height; copy pixels 1:1, rebuilding only when the image or backing size changes | 960×540 world, original SVG detail, DPR, actor geometry, collisions, input and bot timing |
+| FARM / ICE frame lifecycle | Separate opaque HUD/background draws without a full frame clear | Clear the complete 960×540 logical frame before the existing full-resolution backdrop and actors | All world tiers, HUD inset, cache pixel dimensions, sprites, pickups and collision radii |
+| WITCHING SNAKE glow | Interim layered strokes changed glow thickness with the world transform | Restore the authored shadow blur: trail core 14 / highlight 3, star 14, shrinking boundary 12; explicitly clear the previous frame | Trail widths 11 / 3.5 world units, exact path vertices, star geometry, world tiers, physics and player state |
+
+The existing 100 ms FARM/ICE render ceiling, browser deadlines, player-count
+coverage and screenshot exports are retained. Lobby regression additionally
+requires every walking frame to reuse one full-resolution scene bitmap. GHOST
+image readiness includes current-player cosmetics whose source URL arrives
+asynchronously, and repaints after decoding so captures include those assets.
+Chromium/WebKit checks on the latest PR commit remain the release gate; these
+browser runs do not constitute measurements on physical iPad hardware.
+
+### 2026-12-08 — Defer hidden lobby work and require decoded costume images
+
+- A lobby SVG can finish loading after a round has started. Its completion now
+  records readiness without painting the hidden lobby; returning to the lobby
+  paints immediately from the same decoded scene and full-resolution cache.
+  Visible lobby loads still paint before removing the loading curtain.
+- Lobby gzip decompression now streams the original byte array through a
+  `Response` body instead of `Blob.stream()`. This avoids WebKit's internal blob
+  request failing during rapid reload/navigation; a regression compares the
+  complete decoded SVG and exercises chunk failure, shared retry, cache and reset.
+- GHOST, PIZZA and FARM browser capture barriers include current-player costumes even
+  while their asynchronous source URL is empty. A synchronous polling predicate
+  records each image's decode result and requires a literal `true` result, so a
+  resolved false value or a failed SVG cannot pass. The original 5-second
+  deadline and 50-millisecond polling interval are retained for GHOST and PIZZA;
+  FARM adds the same strict barrier after its original two decode passes. This
+  prevents host screenshots and performance samples from skipping late hats.
+- These changes do not alter any map, actor size, collision, gameplay clock,
+  browser viewport, DPR, test case count, render threshold or screenshot export.
+
+### 2026-12-08 — Reuse full-detail avatar and costume pixels
+
+| Component | Before | After | Preserved scale |
+|---|---|---|---|
+| Shared overhead avatar | Repeatedly rasterized the same 64×64 SVG | Lazily cache a pixel-only source at 256×256 or higher when the actual device transform requires it | Draw rectangle remains (−26, −26, 52, 52) world units |
+| Front avatar and costumes | Repeated SVG draws for each projection and player color | Share the same bounded cache for small SVGs; retain each original source and destination rectangle | Front avatar remains a 96×96 projection; all costume anchors, proportions and colors are unchanged |
+| Punch-v2 | Cropped the 1536×112 SVG atlas into its original 16 frames | Unchanged; large images and atlas crops bypass this cache | Original 96×112 cells, destination (−39, −52, 78, 91), 480 ms visual timeline and hit geometry |
+
+Cache density is at least four pixels per intrinsic SVG unit and rounds upward
+to a power of two covering the largest singular value of the complete
+source-to-device transform. Rotation, unequal scaling, high DPR and enlarged
+destinations therefore cannot select a texture smaller than their pixel demand.
+Only drawn images are rasterized; entries reuse their highest existing density.
+The cache retains at most 128 entries and 8,388,608 pixels (32 MiB of RGBA data),
+releasing older bitmaps as needed. A failed or over-budget allocation uses the
+original SVG rather than reducing its resolution.
+
+Readback into a separate pixel-only surface prevents WebKit from replaying the
+SVG commands on later frames. In a local same-page CHICKENS four-player A/B
+probe, draining the queue after 45 draws fell from 1,139 / 1,060 ms to 49 / 39 ms;
+35 completed-frame samples gave p95 values of 84 / 54 ms before and 59 / 39 ms
+after. These are diagnostic measurements on the local WebKit runner, not iPad
+FPS claims or a replacement for the unchanged CI performance gate. Full-DPR
+before/after images retain the artwork; edge antialiasing is not pixel-identical.
+
+### 2026-12-08 — Apply the same pixel reuse to the snow island and boulders
+
+CI on `76fce06` confirms all seven CHICKENS/WebKit player counts below 4 ms, but
+SNOW BRAWL with four players still reached 188 ms while drawing the uncached
+512×512 island SVG. The shared raster cache now accepts SVGs up to 512×512 and
+also serves the island and rotating boulders. Its existing pixel/count budget,
+device-transform density calculation and original-SVG fallback are retained.
+
+- The island uses at least 2048×2048 cached pixels for its original 512×512 SVG;
+  the source artwork and all shoreline detail are unchanged. Its destination
+  remains `(−256f, −250f, 512f, 512f)`, where `f = max(0, radius) / 220`, so the visible
+  surface edge remains the authoritative elimination radius. Shrinking changes
+  the destination rectangle and reuses the sharper cached source.
+- Boulder SVGs retain their original 128×128 artwork, source center `(64, 62)`
+  and destination `(−64f, −62f, 128f, 128f)`, where `f = rock radius / 52`.
+  Rotation, owner colors, shadows, collision radius and trajectories are unchanged.
+- The 1536×112 punch atlas remains excluded. No frame samples, player counts,
+  resolution, visual effects, timeouts or performance thresholds are reduced.
+
+A same-page local WebKit A/B probe of SNOW BRAWL with four players measured
+35 completed-frame p95 values of 121 / 106 ms with the original SVG draws and
+77 / 72 ms with a materialized island. Queue drain after a 35-draw burst fell
+from 3,207 / 971 ms to 75 / 62 ms. The 2048×2048 texture covers the measured
+3.0818 source-to-device density; artwork and 2880×1620 output dimensions remain
+unchanged. These diagnostic timings remain separate from the original CI gate.
+
+### 2026-12-08 — Complete WebKit preparation before the SVG readiness deadline
+
+On `357f7f4`, CI passed the previous CHICKENS and SNOW BRAWL performance failure
+points (up to 6 ms and 3 ms respectively), then timed out in the next SVG
+readiness check. The subsequent pending-state diagnostic was empty; that alone
+does not establish when readiness was reached. The exact five-second CI timeout
+was not reproduced locally. A one-CPU trace
+did show that pending canvas work delayed entry into the polling predicate:
+SNOW BRAWL preparation produced roughly 431–522 ms delays in several cases.
+
+The FARM fixture now completes WebKit's existing two draw/decode preparation
+passes with a one-pixel readback from the existing Host canvas before starting
+the five-second asset gate. This reads the full-resolution canvas without
+repainting or resizing it. In the instrumented version, the readback itself
+completed 349–421 ms of pending drawing and the following predicate started
+within 2–49 ms in the snow cases. The drain cost is reported separately when
+slow; it is not a frame-time improvement or an extended image-loading timeout.
+
+The original five warmup draws, 35 measured draws, 100 ms submission-time p95
+ceiling, 40 shrinking-island draws, image/surface allocation checks, state
+checks and 240-second suite deadline remain unchanged. Blank/failed SVGs still
+fail the strict five-second readiness gate. The readback is WebKit-only to
+preserve Chromium's existing acceleration behavior under repeated pixel reads.

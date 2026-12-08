@@ -28,6 +28,7 @@ const FALLBACK={
 };
 let layout=FALLBACK,canvas=null,ctx=null,image=null,active=false,callbacks={},clock=0,loaded=false,loading=null,playerCache=[],debug=false;
 let sceneAttempts=0,sceneRetryTimer=null;
+let sceneRaster=null;
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function initialize(){
@@ -63,7 +64,9 @@ function loadScene(){
  loading=Promise.all([zoneLoad,loadArt()]).then(()=>{
   if(!image||!image.naturalWidth)throw Error('Party Plaza scene did not decode');
   loaded=true;sceneAttempts=0;
-  paint(); // Paint the finished map BEFORE removing the transition curtain.
+  // A round may already have replaced the lobby while its SVG was decoding.
+  // Defer that hidden scene's raster work until the lobby is shown again.
+  if(active)paint(); // Paint the finished map BEFORE removing the transition curtain.
   callbacks.ready?.();
  }).catch(error=>{
   loaded=false;image=null;
@@ -118,13 +121,15 @@ function retry(){
  function configure(hooks){callbacks=hooks||{};if(active)initialize();}
 function setActive(value){
  active=!!value;
- if(!active)for(const p of playerCache){
-  p.plazaBActionConn=null;p.plazaBAction=null;
+ if(!active){
+  hostKeys.clear();
+  for(const p of playerCache){p.plazaBActionConn=null;p.plazaBAction=null;}
  }
  if(active){
   initialize();
   positionCenterQr();
-  if(!loaded&&!loading&&sceneRetryTimer===null)void loadScene();
+  if(loaded)paint();
+  else if(!loading&&sceneRetryTimer===null)void loadScene();
  }else if(sceneRetryTimer!==null){clearTimeout(sceneRetryTimer);sceneRetryTimer=null;}
 }
 function getSpawn(slot){return layout.spawnPoints[(slot%layout.spawnPoints.length+layout.spawnPoints.length)%layout.spawnPoints.length]||{x:480,y:327};}
@@ -171,7 +176,6 @@ function sync(players){
   const spot=getSpawn(slot);
   p.plazaSlot=slot;p.plazaX=spot.x;p.plazaY=spot.y;p.plazaVX=0;p.plazaVY=0;p.plazaHeading={x:0,y:-1};
   p.plazaAPressed=false;p.plazaWalkClock=0;
-  p.plazaBotPhase=0;p.plazaBotAngle=(i*.97+1.9)%(Math.PI*2);p.plazaBotChange=0;
  }
 }
 function zoneAt(p){
@@ -186,23 +190,27 @@ function pressB(p){
  if(zone?.id==='color_studio')return callbacks.changeColor?.(p)===true;
  callbacks.cancel?.(p);return true;
 }
-const key={up:false,down:false,left:false,right:false};
+const hostKeys=new Set();
+const walkKeys=new Set(['ArrowUp','KeyW','ArrowDown','KeyS','ArrowLeft','KeyA','ArrowRight','KeyD']);
 function keyEvent(e,pressed){
+ // A key can be released after focus has moved into a menu.
+ if(!pressed){hostKeys.delete(e.code);return;}
  if(!active||e.target?.matches?.('input,textarea,select,button,[contenteditable]'))return;
- const k={ArrowUp:'up',KeyW:'up',ArrowDown:'down',KeyS:'down',ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right'}[e.code];
- if(k){e.preventDefault();key[k]=pressed;}
- if(pressed&&e.code==='Space'){
+ if(walkKeys.has(e.code)){e.preventDefault();hostKeys.add(e.code);}
+ if(e.code==='Space'){
   // Keyboard A belongs to the first bot only; never impersonate a phone player.
   const p=playerCache.find(q=>q.isBot);
   if(p){
    e.preventDefault();
-   if(!p.plazaAPressed){p.plazaAPressed=true;callbacks.interact?.(p,zoneAt(p));}
+   if(!hostKeys.has('Space')&&!e.repeat){
+    hostKeys.add('Space');callbacks.interact?.(p,zoneAt(p));
+   }
   }
- } if(!pressed&&e.code==='Space')for(const p of playerCache)p.plazaAPressed=false;
+ }
 }
 document.addEventListener('keydown',e=>keyEvent(e,true));
 document.addEventListener('keyup',e=>keyEvent(e,false));
-window.addEventListener('blur',()=>{for(const k of Object.keys(key))key[k]=false;});
+window.addEventListener('blur',()=>hostKeys.clear());
 function move(p,dx,dy,dt){
  const speed=Math.hypot(dx,dy);
  if(speed>.02){dx/=Math.max(1,speed);dy/=Math.max(1,speed);}else{dx=0;dy=0;}
@@ -215,24 +223,39 @@ function move(p,dx,dy,dt){
   if(isFree(p.plazaX,ny))p.plazaY=ny;
  }
 }
-function botInput(p,dt,i){
- p.plazaBotChange-=dt;
- if(p.plazaBotChange<=0){
-   p.plazaBotPhase++;
-   p.plazaBotAngle+=(Math.sin((i+1)*17+p.plazaBotPhase*12.13)*1.3);
-   p.plazaBotChange=1.2+Math.abs(Math.sin(p.plazaBotPhase*7.3+i))*1.7;
+function botInput(p){
+ const last=p.plazaBotPlan;
+ if(last&&clock<last.until)return last;
+ const plan={x:0,y:0,until:clock+.35+Math.random()*.9};
+ if(!last||(!last.x&&!last.y)){
+  const facing=p.plazaHeading||{x:0,y:-1};
+  const angle=Math.atan2(facing.y,facing.x)+(Math.random()-.5)*Math.PI*(last?1:2);
+  const side=Math.random()<.5?1:-1;
+  // Pick an open direction once per stroll. Check nearby props and people
+  // with the same collision radius used by walking.
+  for(const turn of [0,1,-1,2,-2,3,-3,4]){
+   const a=angle+side*turn*Math.PI/4,dx=Math.cos(a),dy=Math.sin(a);
+   if(!isFree(p.plazaX+dx*R*1.5,p.plazaY+dy*R*1.5,p)||
+      !isFree(p.plazaX+dx*R*3,p.plazaY+dy*R*3,p))continue;
+   const pace=.38+Math.random()*.28;
+   plan.x=dx*pace;plan.y=dy*pace;plan.until=clock+1+Math.random()*1.8;
+   break;
+  }
  }
- const angle=p.plazaBotAngle;
- return {x:Math.cos(angle)*.5,y:Math.sin(angle)*.5};
+ p.plazaBotPlan=plan;
+ return plan;
 }
 function tick(dt,players){
  if(!active||!canvas||!ctx)return;
  clock+=dt;sync(players);
  const p0=playerCache.find(p=>p.isBot);
- const hostAxisX=Number(key.right)-Number(key.left),hostAxisY=Number(key.down)-Number(key.up);
+ const hostAxisX=Number(hostKeys.has('ArrowRight')||hostKeys.has('KeyD'))-Number(hostKeys.has('ArrowLeft')||hostKeys.has('KeyA'));
+ const hostAxisY=Number(hostKeys.has('ArrowDown')||hostKeys.has('KeyS'))-Number(hostKeys.has('ArrowUp')||hostKeys.has('KeyW'));
  for(let i=0;i<playerCache.length;i++){
   const p=playerCache[i];let vx=0,vy=0;
-  if(p.isBot){const b=(p===p0&&(hostAxisX||hostAxisY))?{x:hostAxisX,y:hostAxisY}:botInput(p,dt,i);vx=b.x;vy=b.y;}
+  const hostSteering=p===p0&&(hostAxisX||hostAxisY);
+  if(hostSteering){vx=hostAxisX;vy=hostAxisY;}
+  else if(p.isBot){const b=botInput(p);vx=b.x;vy=b.y;}
   else if(p.conn?.open){
    const k=p.input||{};
    vx=Number.isFinite(k.axisX)?k.axisX:Number(!!k.right)-Number(!!k.left);
@@ -240,7 +263,9 @@ function tick(dt,players){
   }
   const oldX=p.plazaX,oldY=p.plazaY;
   move(p,vx,vy,dt);
-  if(p.isBot&&oldX===p.plazaX&&oldY===p.plazaY){p.plazaBotAngle+=2.2;p.plazaBotChange=0;}
+  if(p.isBot&&!hostSteering&&(vx||vy)&&
+     Math.hypot(p.plazaX-oldX,p.plazaY-oldY)<SPEED*dt*Math.hypot(vx,vy)*.25)
+   p.plazaBotPlan.until=clock;
   // A remains frame-polled. B is dispatched directly by the Host when its
   // authenticated input packet changes from released to pressed, so a quick
   // tap cannot disappear between two animation frames.
@@ -348,12 +373,42 @@ function paintColorStudio(c){
  c.fillStyle='#08243c';c.fillRect(x-73,y-29,146,7);
  c.restore();
 }
+function backdrop(){
+ const width=canvas.width,height=canvas.height;
+ if(sceneRaster?.image===image&&sceneRaster.width===width&&sceneRaster.height===height)return sceneRaster.source;
+ sceneRaster?.source?.close?.();
+ sceneRaster={image,width,height,source:null};
+ try{
+  const surface=typeof OffscreenCanvas==='function'?new OffscreenCanvas(width,height):document.createElement('canvas');
+  surface.width=width;surface.height=height;
+  const c=surface.getContext('2d',{alpha:false});if(!c)return null;
+  c.setTransform(width/960,0,0,height/540,0,0);
+  c.drawImage(image,0,0,960,540);
+  let source=surface;
+  // Resolve the original vectors once at every backing pixel. WebKit can
+  // otherwise replay the large SVG display list on every lobby simulation tick.
+  try{
+   if(typeof surface.transferToImageBitmap==='function')source=surface.transferToImageBitmap();
+   else{
+    const pixels=c.getImageData(0,0,width,height),flat=document.createElement('canvas');
+    flat.width=width;flat.height=height;
+    const flatContext=flat.getContext('2d',{alpha:false});
+    if(flatContext){flatContext.putImageData(pixels,0,0);source=flat;}
+   }
+  }catch(_){/* The painted surface remains usable if pixel transfer fails. */}
+  sceneRaster.source=source;
+ }catch(_){/* Keep the original SVG rendering path if allocation fails. */}
+ return sceneRaster.source;
+}
 function paint(){
  const c=ctx;if(!c)return;
+ c.setTransform(1,0,0,1,0,0);
+ if(image){
+  const source=backdrop();
+  if(source)c.drawImage(source,0,0);
+  else{c.clearRect(0,0,canvas.width,canvas.height);c.drawImage(image,0,0,canvas.width,canvas.height);}
+ }else{c.fillStyle='#0c1030';c.fillRect(0,0,canvas.width,canvas.height);} // Never flash zone circles or grid.
  const t=canvas.width/960;c.setTransform(t,0,0,canvas.height/540,0,0);
- c.clearRect(0,0,960,540);
- if(image)c.drawImage(image,0,0,960,540);
- else{c.fillStyle='#0c1030';c.fillRect(0,0,960,540);} // Never flash zone circles or grid.
  paintColorStudio(c);
  const avatar=window.PartyPlayerAvatar;
  window.PartyCharacters?.beginNameFrame?.(c);

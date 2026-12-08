@@ -40,8 +40,13 @@ async function geometry(page){
   for(const viewport of [{width:1473,height:1024},{width:844,height:390},{width:390,height:780}]){
    const context=await browser.newContext({viewport,deviceScaleFactor:2});
    await context.route('https://**/*',r=>r.fulfill({body:'',contentType:'text/javascript'}));
-   // Freeze animation only after first rAF, to avoid touching the game clock.
-   await context.addInitScript(()=>{window.requestAnimationFrame=()=>0;});
+   // Freeze the game during deterministic manual ticks. Keep native rAF so
+   // WebKit can present the final frame to Playwright's screenshot compositor.
+   await context.addInitScript(()=>{
+    const nativeRAF=window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame=()=>0;
+    window.__qaRestoreRAF=()=>{window.requestAnimationFrame=nativeRAF;};
+   });
    const page=await context.newPage(),errors=[];
    page.on('pageerror',e=>errors.push(e.message));
    await page.goto('http://127.0.0.1:'+server.address().port+'/?host=1');
@@ -211,7 +216,56 @@ async function geometry(page){
    });
    assert.deepEqual(bActions,[null,'wardrobe','color_studio',null,'color_studio'],
     'host sends B actions only on true zone transitions and reconnects');
-   await page.screenshot({path:path.join(out,engine+'-'+viewport.width+'x'+viewport.height+'.png')});
+   const inputs=await page.evaluate(async()=>{
+    const api=window.PartyPlaza,actions=[];
+    const sceneUrl=await window.PartyPlazaArt.sceneUrl(),canvas=document.getElementById('plazaCanvas'),
+     c=canvas.getContext('2d'),drawImage=c.drawImage,sources=new Set();
+    let sceneSvgDraws=0,rasterBlits=0,directBlits=true;
+    c.drawImage=function(source,...args){
+     if(source?.src===sceneUrl)sceneSvgDraws++;
+     else if(source?.width===canvas.width&&source?.height===canvas.height){
+      sources.add(source);rasterBlits++;
+      directBlits=directBlits&&args.length===2&&args[0]===0&&args[1]===0;
+     }
+     return drawImage.call(this,source,...args);
+    };
+    api.configure({interact:p=>actions.push(p.id)});
+    const bot={id:'bot',isBot:true},phone={id:'phone',conn:{open:true},input:{action:true}};
+    const players=[bot,phone],tick=()=>api.tick(.05,players);
+    const key=(type,code,target=document,repeat=false)=>
+     target.dispatchEvent(new KeyboardEvent(type,{code,repeat,bubbles:true,cancelable:true}));
+    tick();key('keydown','Space');key('keydown','Space',document,true);
+    key('keyup','Space');tick();
+    phone.input.action=false;tick();phone.input.action=true;tick();
+    key('keydown','ArrowRight');key('keydown','KeyD');key('keyup','ArrowRight');tick();
+    const manual=bot.plazaVX;
+    key('keyup','KeyD',document.getElementById('plazaRosterToggle'));tick();
+    const released=bot.plazaVX;
+    // A solo bot in the open plaza should stroll, rest, then set off again.
+    players.pop();bot.plazaX=480;bot.plazaY=327;
+    const walking=[];
+    for(let i=0;i<150;i++){
+     tick();
+     const moving=Math.hypot(bot.plazaVX,bot.plazaVY)>0;
+     if(moving!==walking.at(-1))walking.push(moving);
+    }
+    api.sync([]);
+    c.drawImage=drawImage;
+    return {actions,manual,released,walking,sceneSvgDraws,rasterBlits,directBlits,rasterSources:sources.size};
+   });
+   assert.deepEqual(inputs.actions,['phone','bot','phone'],
+    'one interaction per physical press even when Space overlaps a held phone A');
+   assert.equal(inputs.manual,112,'releasing one of two right keys keeps manual movement');
+   assert.ok(Math.abs(inputs.released)<inputs.manual,'keyup in a focused menu releases manual steering');
+   assert.ok(inputs.walking.join(',').includes('true,false,true'),'bot pauses between strolls');
+   assert.equal(inputs.sceneSvgDraws,0,'steady lobby ticks reuse the authored scene raster');
+   assert.ok(inputs.rasterBlits>=150,'all walking frames draw the full backing-resolution scene');
+   assert.equal(inputs.rasterSources,1,'walking reuses one scene raster without per-frame surfaces');
+   assert.equal(inputs.directBlits,true,'cached scene pixels are copied 1:1 without scaling');
+   // The game loop was never scheduled; restoring native rAF does not restart
+   // it, but allows browser-side presentation callbacks to finish normally.
+   await page.evaluate(()=>window.__qaRestoreRAF());
+   await page.screenshot({path:path.join(out,engine+'-'+viewport.width+'x'+viewport.height+'.png'),animations:'disabled'});
    assert.deepEqual(errors,[],'zero JavaScript errors');
    await context.close();
   }

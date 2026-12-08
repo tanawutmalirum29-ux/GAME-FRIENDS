@@ -5,7 +5,9 @@
 const TAU=Math.PI*2,images=new Map(),scenes=new WeakMap();
 const color=v=>/^#[a-f\d]{6}$/i.test(v||'')?v:'#65c9d8';
 const noise=n=>{const v=Math.sin(n*127.1+311.7)*43758.5453;return v-Math.floor(v);};
-const svg=(w,h,body)=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+w+' '+h+'">'+body+'</svg>';
+// Give data-URI SVGs intrinsic dimensions as well as a viewBox. WebKit can
+// decode an unsized SVG yet expose naturalWidth=0 to Canvas consumers.
+const svg=(w,h,body)=>'<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'">'+body+'</svg>';
 function imageFor(key,make){
  if(images.has(key))return images.get(key);
  if(typeof Image==='undefined')return null;

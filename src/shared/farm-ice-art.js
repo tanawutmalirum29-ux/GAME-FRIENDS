@@ -2,7 +2,7 @@
    chicken slots and collision radii; these painters never consume gameplay RNG. */
 (() => {
 'use strict';
-const TAU=Math.PI*2,images=new Map(),backdrops=new WeakMap();
+const TAU=Math.PI*2,images=new Map(),backdrops=new WeakMap(),chickenRasters=new WeakMap();
 const noise=i=>{const n=Math.sin(i*127.1+63.7)*43758.5453;return n-Math.floor(n);};
 const color=value=>/^#[\da-f]{6}$/i.test(value||'')?value:'#84979c';
 const tint=(value,d)=>'#'+[1,3,5].map(i=>Math.max(0,Math.min(255,parseInt(color(value).slice(i,i+2),16)+d)).toString(16).padStart(2,'0')).join('');
@@ -21,8 +21,16 @@ function viewport(g){
  return {x:(960-960*scale)/2,y,scale};
 }
 function beginScene(g,background,options){
- g.clearRect(0,0,960,540);g.fillStyle=background;g.fillRect(0,0,960,540);
  const v=viewport(g);
+ // Start a new frame explicitly. Covering the canvas with separate HUD and
+ // backdrop blits can retain earlier frames in a deferred display list.
+ g.clearRect(0,0,960,540);
+ // Opaque farm/ice backdrops cover the entire playfield. Paint only the
+ // exposed HUD band for full-width hosts, avoiding redundant full-field fills.
+ g.fillStyle=background;
+ if(options?.fullWidth===true){
+  if(v.y>0)g.fillRect(0,0,960,Math.ceil(v.y)+1);
+ }else g.fillRect(0,0,960,540);
  if(v.scale!==1){
   // These three farm/ice games fill the host's full horizontal viewport:
   // BOULDER BASH, CHICKENS and SNOW BRAWL. Keep the vertical HUD inset
@@ -134,24 +142,68 @@ function preload(mode){
  if(mode==='snow'){asset('water');asset('island');for(let i=0;i<3;i++)asset('cliff'+i);}
  if(mode==='boulder'){for(let i=0;i<3;i++){asset('cliff'+i);asset('rock'+i);}}
 }
+// Materialize pixels before retaining a surface. A lazy Canvas display list
+// can otherwise replay paths, SVG gradients and clipped fences on each scaled
+// draw, especially when WebKit composites an anisotropically scaled host.
+function rasterSource(canvas,c){
+ if(typeof c.getImageData==='function'&&typeof c.putImageData==='function'){
+  try{
+   const pixels=c.getImageData(0,0,canvas.width,canvas.height);
+   canvas.width=canvas.width; // reset the vector display list, not its density
+   c.putImageData(pixels,0,0);
+  }catch(error){
+   // A failed readback (for example memory pressure) keeps the original surface.
+   // Never clear it before the snapshot succeeds.
+  }
+ }
+ try{return canvas.transferToImageBitmap?.()||canvas;}catch{return canvas;}
+}
+function chickenRaster(image){
+ if(!ready(image))return null;
+ if(chickenRasters.has(image))return chickenRasters.get(image);
+ let source=image;
+ try{
+  // 4x authored 64x48 dimensions: sufficient for high-DPR host drawing
+  // without repeatedly rasterizing the gradient SVG for every moving chicken.
+  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(256,192):typeof document!=='undefined'?document.createElement('canvas'):null;
+  if(canvas){
+   canvas.width=256;canvas.height=192;
+   const c=canvas.getContext('2d');
+   if(c){c.drawImage(image,0,0,256,192);source=rasterSource(canvas,c);}
+  }
+ }catch{ /* Preserve the original SVG if a raster allocation fails. */ }
+ chickenRasters.set(image,source);return source;
+}
 function cached(g,s,kind,w,h,paint){
  const t=g.getTransform?.(),density=t?Math.max(Math.hypot(t.a,t.b),Math.hypot(t.c,t.d)):1;
  const ratio=density>1.25&&w*h*4<=3000000?2:1;
- const key=[kind,ratio,[...images.values()].every(ready),s.radius,s.bounds?.x,s.bounds?.y,s.bounds?.w,s.bounds?.h].join('/');
+ // Bake at the actual destination pixel size, including the HUD's unequal
+ // horizontal/vertical scale. Avoid resizing millions of pixels each frame.
+ // Never exceed the existing 3x host bitmap budget.
+ const aligned=t&&[t.a,t.b,t.c,t.d,t.e,t.f].every(Number.isFinite)&&
+  Math.abs(t.b)<1e-9&&Math.abs(t.c)<1e-9&&t.a>0&&t.d>0&&typeof g.setTransform==='function';
+ const x=aligned?Math.round(t.e):0,y=aligned?Math.round(t.f):0;
+ const dw=aligned?Math.round(t.e+w*t.a)-x:0,dh=aligned?Math.round(t.f+h*t.d)-y:0;
+ const direct=aligned&&dw>0&&dh>0&&dw*dh<=4665600;
+ const pw=direct?dw:Math.round(w*ratio),ph=direct?dh:Math.round(h*ratio);
+ // Only assets actually painted into this backdrop invalidate it.
+ const dependencies=kind==='farm'?['tree']:kind==='water'?['water','cliff1']:['cliff0','cliff1','cliff2'];
+ const mask=dependencies.map(id=>Number(ready(asset(id)))).join('');
+ const key=[kind,pw,ph,mask,s.radius,s.bounds?.x,s.bounds?.y,s.bounds?.w,s.bounds?.h].join('/');
  let entry=backdrops.get(s);
  if(!entry||entry.key!==key){
-  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(w*ratio,h*ratio):typeof document!=='undefined'?document.createElement('canvas'):null;
-  const c=canvas?.getContext?.('2d');
+  const canvas=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(pw,ph):typeof document!=='undefined'?document.createElement('canvas'):null;
+  if(canvas){canvas.width=pw;canvas.height=ph;}
+  const c=canvas?.getContext?.('2d',{alpha:false});
   if(c){
-   canvas.width=w*ratio;canvas.height=h*ratio;c.scale(ratio,ratio);paint(c,s);
-   // Flatten once: repeatedly downsampling an OffscreenCanvas containing the
-   // clipped farm fence can replay its vector command list in Chromium.
-   const source=canvas.transferToImageBitmap?.()||canvas;
+   c.scale(pw/w,ph/h);paint(c,s);
+   const source=rasterSource(canvas,c);
    entry?.canvas?.close?.();entry={canvas:source,key};backdrops.set(s,entry);
-  }
-  else{paint(g,s);return;}
+  }else{paint(g,s);return;}
  }
- g.drawImage(entry.canvas,0,0,w,h);
+ if(direct){
+  g.save();g.setTransform(1,0,0,1,0,0);g.drawImage(entry.canvas,x,y);g.restore();
+ }else g.drawImage(entry.canvas,0,0,w,h);
 }
 function rail(g,a,b,value,thickness=5){
  line(g,{x:a.x+2,y:a.y+5},{x:b.x+2,y:b.y+5},'#35522555',thickness+3);
@@ -239,10 +291,10 @@ function paintFarm(g,s){
 function farm(g,s){cached(g,s,'farm',s.world.w,s.world.h,paintFarm);}
 function chicken(g,c,t,scale=1){
  const held=c.status==='carried',size=held?48:40*scale,angle=Math.atan2(c.dir.y,c.dir.x);
- const image=asset(c.status==='free'&&Math.sin(c.flap)>0?'chicken-flap':'chicken');
+ const image=chickenRaster(asset(c.status==='free'&&Math.sin(c.flap)>0?'chicken-flap':'chicken'));
  g.save();g.translate(c.x,c.y);g.rotate(angle);
  oval(g,0,2,size*.22,size*.15,held?'#30452e24':'#46542e45');
- if(ready(image))g.drawImage(image,-size/2,-size*3/8,size,size*3/4);
+ if(image)g.drawImage(image,-size/2,-size*3/8,size,size*3/4);
  else{oval(g,0,0,size*.22,size*.16,'#fff7e7');oval(g,size*.14,0,size*.11,size*.11,'#fff');}
  g.restore();
 }
@@ -276,7 +328,10 @@ function sea(g,s,t){
 const snowWater=new WeakMap();
 function island(g,s){
  const image=asset('island'),factor=Math.max(0,s.radius)/220;
- if(ready(image))g.drawImage(image,-256*factor,-250*factor,512*factor,512*factor);
+ if(ready(image)){
+  const source=window.PartyPlayerAvatar?.rasterFor?.(g,image,512*factor,512*factor)||image;
+  g.drawImage(source,-256*factor,-250*factor,512*factor,512*factor);
+ }
  else oval(g,0,0,s.radius,s.radius,'#e4faf6');
 }
 function paintBoulder(g,s){
@@ -324,7 +379,10 @@ function rock(g,r,s){
  g.save();g.translate(r.x,r.y);oval(g,5,10,r.r*.94,r.r*.77,'#3c64736b');
  if(r.ownerId){g.beginPath();g.arc(0,0,r.r+3,0,TAU);g.strokeStyle=r.color;g.lineWidth=3;g.stroke();}
  g.rotate(r.angle);const image=asset('rock'+r.id%3,r.color),factor=r.r/52;
- if(ready(image))g.drawImage(image,-64*factor,-62*factor,128*factor,128*factor);
+ if(ready(image)){
+  const source=window.PartyPlayerAvatar?.rasterFor?.(g,image,128*factor,128*factor)||image;
+  g.drawImage(source,-64*factor,-62*factor,128*factor,128*factor);
+ }
  else oval(g,0,0,r.r,r.r,r.color||'#84979c');g.restore();
 }
 window.FarmIceArt=Object.freeze({preload,viewport,beginScene,farm,chicken,heldChicken,sea,island,boulder,rock,assetSVG,chickenSVG,islandSVG,waterSVG,rockSVG,iceBlockSVG});

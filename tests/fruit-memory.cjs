@@ -94,6 +94,39 @@ for(const n of [1,6,7,12]){
  assert.equal(Object.keys(s.botMemories[bot.id]).length,s.tiles.length);
 }
 {
+ const g=game(4),s=g.state,p=g.ps[0];
+ tick(g,13/4);
+ assert.equal(s.revealCursor,1);
+ p.isBot=true;
+ tick(g,13/4);
+ assert.deepEqual(Object.keys(s.botMemories[p.id]).map(Number).sort((a,b)=>a-b),
+   [...s.revealGroups[1]].sort((a,b)=>a-b),
+   'a mid-wave substitute remembers the batch it saw, including repeated cards');
+}
+{
+ const g=game(3),s=g.state,[a,bot,c]=g.ps;
+ const place=(p,col,row)=>{
+   p.x=s.board.x+(col+.5)*s.tileW;p.y=s.board.y+(row+.5)*s.tileH;
+ };
+ place(a,0,3);place(c,3,3);place(bot,0,0);
+ s.phase='move';s.target='apple';
+ // The only unknown tile is deliberately wrong. A bot cannot inspect it
+ // after the reveal, even when the host knows the correct answer.
+ const unknown=s.tiles[3],memory=s.botMemories[bot.id];
+ for(const t of s.tiles){t.fruitType='apple';memory[t.tileId]='banana';}
+ unknown.fruitType='banana';delete memory[unknown.tileId];
+ const startX=bot.x;tick(g,.1);
+ assert.equal(bot.x,startX,'a bot takes a moment to react to the target');
+ tick(g,1.7);
+ assert.equal(E.calculateFootSupport(s,bot).ratio,0,
+   'an unseen tile is a better guess than a remembered mismatch');
+ // A remembered match underfoot is worth keeping even with other matches.
+ place(bot,2,0);const before={x:bot.x,y:bot.y};
+ for(const t of s.tiles)memory[t.tileId]='apple';
+ s.botTargets={};tick(g,.8);
+ assert.deepEqual({x:bot.x,y:bot.y},before,'a bot standing safely stays put');
+}
+{
  const g=game(4),s=g.state;
  g.round.paused=true;E.update(1,g.round,g.ps);
  assert.equal(s.elapsed,0);

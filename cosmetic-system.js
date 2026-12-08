@@ -89,14 +89,16 @@ function preloadCycle(player,view='top'){
 function drawTop(ctx,player){
  const spec=ASSETS[normalize(player?.cosmetic)],img=imageFor(player,'top');
  if(!spec||!img?.complete||!img.naturalWidth)return false;
- ctx.drawImage(img,...spec.top);
+ const source=window.PartyPlayerAvatar?.rasterFor?.(ctx,img,spec.top[2],spec.top[3])||img;
+ ctx.drawImage(source,...spec.top);
  return true;
 }
 function drawFront(ctx,player,x,y,size=60){
  const spec=ASSETS[normalize(player?.cosmetic)],img=imageFor(player,'front');
  if(!spec||!img?.complete||!img.naturalWidth)return false;
  const scale=size/96,[dx,dy,w,h]=spec.front;
- ctx.drawImage(img,x+dx*scale,y+dy*scale,w*scale,h*scale);
+ const source=window.PartyPlayerAvatar?.rasterFor?.(ctx,img,w*scale,h*scale)||img;
+ ctx.drawImage(source,x+dx*scale,y+dy*scale,w*scale,h*scale);
  return true;
 }
 window.PartyCosmetics=Object.freeze({IDS,ASSETS,normalize,next,randomAvailable,randomBot,preload,preloadCycle,drawTop,drawFront,imageFor});

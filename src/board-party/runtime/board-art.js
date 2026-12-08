@@ -343,14 +343,32 @@ const BOARD_BRIDGE_WIDTH=BOARD_NODE_DIAMETER;
 const BOARD_GUIDE_SIDE_OFFSET=32;
 // BOARD geometry is immutable for a session; index once per map instance.
 const boardPaintCache=new WeakMap();
+const SIGN_HALF_W=76,SIGN_HALF_H=17;
+function signPosition(edge,nodes,placed){
+ const {a,b}=edge,dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1;
+ const ux=dx/d,uy=dy/d;
+ const gap=BOARD_ROAD_WIDTH/2+8+Math.abs(uy)*SIGN_HALF_W+Math.abs(ux)*SIGN_HALF_H;
+ let first;
+ for(const along of [Math.min(d/2,110),Math.min(d*.7,165),Math.min(d*.35,80)]){
+  for(const shift of [gap,-gap,gap+40,-gap-40]){
+   const x=a.x+ux*along-uy*shift,y=a.y+uy*along+ux*shift;
+   const pos={x,y,postX:a.x+ux*along-uy*Math.sign(shift)*44,postY:a.y+uy*along+ux*Math.sign(shift)*44};
+   first??=pos;
+   if(placed.some(p=>Math.abs(p.x-x)<2*SIGN_HALF_W+6&&Math.abs(p.y-y)<2*SIGN_HALF_H+6))continue;
+   const coversPad=nodes.some(n=>Math.hypot(Math.max(0,Math.abs(n.position.x-x)-SIGN_HALF_W),
+    Math.max(0,Math.abs(n.position.y-y)-SIGN_HALF_H))<48);
+   if(!coversPad)return pos;
+  }
+ }
+ return first;
+}
 function boardPaintIndex(map){
  let entry=boardPaintCache.get(map);
  if(entry)return entry;
  const bridgeKinds=new Map((map.bridges||[]).map(([from,to])=>[
   from+'>'+to,map.bridgeStyles?.[from+'>'+to]||'wood'
  ]));
- const raised=new Set((window.BOARD_DESIGN?.overpasses||[])
-  .filter(o=>/^xmw_/.test(o.upper)).map(o=>o.upper));
+ const raised=new Set((window.BOARD_DESIGN?.overpasses||[]).map(o=>o.upper));
  const nodeList=Object.values(map.nodes);
  const branchById=new Map();
  for(const branch of map.branches||[])for(const id of branch.nodeIds)
@@ -361,7 +379,11 @@ function boardPaintIndex(map){
   if(other)edges.push({a:n.position,b:other.position,from:n.id,to:id,
    kind:bridgeKinds.get(n.id+'>'+id)});
  }
- entry={raised,nodeList,branchById,edges};
+ const signEdges=edges.filter(e=>map.id==='winter-expedition'
+  ?map.nodes[e.from].nextNodes.length>1:branchById.get(e.to)?.nodeIds[0]===e.to);
+ const placed=[];
+ for(const edge of signEdges){edge.sign=signPosition(edge,nodeList,placed);placed.push(edge.sign);}
+ entry={raised,nodeList,branchById,edges,signEdges};
  boardPaintCache.set(map,entry);
  return entry;
 }
@@ -372,10 +394,12 @@ function roadGuides(g,s){
  const isVisible=(a,b)=>Math.max(a.x,b.x)>=c.x-hw&&Math.min(a.x,b.x)<=c.x+hw&&
   Math.max(a.y,b.y)>=c.y-hh&&Math.min(a.y,b.y)<=c.y+hh;
  const {edges,raised}=boardPaintIndex(map);
- const regular=[],crossings=[];
+ const regular=[],lower=[],upper=[];
  for(const edge of edges){
   if(!isVisible(edge.a,edge.b))continue;
-  (edge.kind?crossings:regular).push(edge);
+  if(!edge.kind)regular.push(edge);
+  else if(raised.has(edge.from+'>'+edge.to))upper.push(edge);
+  else lower.push(edge);
  }
  function trace(e){
   // Gameplay and artwork share the same straight node-to-node centreline.
@@ -403,25 +427,21 @@ function roadGuides(g,s){
  for(const e of regular)strokeEdge(e,'#cba57c',BOARD_ROAD_WIDTH);
  // Elevated Workshop viaduct is painted last with a distinct underside;
  // the two lower water lanes remain visible, non-intersecting connections.
- const lower=crossings.filter(e=>!raised.has(e.from+'>'+e.to));
- const upper=crossings.filter(e=>raised.has(e.from+'>'+e.to));
- for(const e of lower)strokeEdge(e,'#e4eced',BOARD_BRIDGE_WIDTH+10);
- for(const e of lower)strokeEdge(e,deckColor(e.kind),BOARD_BRIDGE_WIDTH);
- for(const e of upper)strokeEdge(e,'#284f6288',BOARD_BRIDGE_WIDTH+18,8);
- for(const e of upper)strokeEdge(e,'#e4eced',BOARD_BRIDGE_WIDTH+10);
- for(const e of upper)strokeEdge(e,deckColor(e.kind),BOARD_BRIDGE_WIDTH);
- crossings.splice(0,crossings.length,...lower,...upper);
- // Slim bridge edge rails preserve the wood/ice/stone identity even though the
- // original source deck underneath is narrower than the circular nodes.
- if(z>.21)for(const e of crossings){
-  const dx=e.b.x-e.a.x,dy=e.b.y-e.a.y,len=Math.hypot(dx,dy);
-  if(len<1)continue;
-  const nx=-dy/len,ny=dx/len,r=BOARD_BRIDGE_WIDTH/2-4;
-  g.strokeStyle=railColor(e.kind);g.lineWidth=4;
-  for(const side of [-1,1]){
-   g.beginPath();g.moveTo(e.a.x+nx*r*side,e.a.y+ny*r*side);
-   g.lineTo(e.b.x+nx*r*side,e.b.y+ny*r*side);g.stroke();
+ function drawBridges(group,elevated){
+  if(elevated)for(const e of group)strokeEdge(e,'#284f6288',BOARD_BRIDGE_WIDTH+18,8);
+  for(const e of group)strokeEdge(e,'#e4eced',BOARD_BRIDGE_WIDTH+10);
+  for(const e of group)strokeEdge(e,deckColor(e.kind),BOARD_BRIDGE_WIDTH);
+  if(z>.21)for(const e of group){
+   const dx=e.b.x-e.a.x,dy=e.b.y-e.a.y,len=Math.hypot(dx,dy);
+   if(len<1)continue;
+   const nx=-dy/len,ny=dx/len,r=BOARD_BRIDGE_WIDTH/2-4;
+   g.strokeStyle=railColor(e.kind);g.lineWidth=4;
+   for(const side of [-1,1]){
+    g.beginPath();g.moveTo(e.a.x+nx*r*side,e.a.y+ny*r*side);
+    g.lineTo(e.b.x+nx*r*side,e.b.y+ny*r*side);g.stroke();
+   }
   }
+  for(const e of group)arrowHead(e);
  }
  // Every arrow follows the actual directed graph edge from -> to.
  // At forks, incoming roads still point INTO the junction, not away from it.
@@ -463,7 +483,9 @@ function roadGuides(g,s){
  }
  // At junctions, both inbound and outbound legs keep their own true arrow.
  // Every road and bridge marker is a direct projection of nextNodes.
- for(const e of [...regular,...crossings])arrowHead(e);
+ for(const e of regular)arrowHead(e);
+ // Finish the lower rails and arrows before the viaduct covers them.
+ drawBridges(lower,false);drawBridges(upper,true);
  // Only the canonical route gets a subtle dashed guide; side paths remain
  // undecorated to avoid another tangled web of marks on smaller screens.
  if(z>.25&&!c.lowDetail){
@@ -539,17 +561,21 @@ function decisionLabels(map,from){
   while(walk!==null){route.push(walk);walk=tree.get(walk)?.prev??null;}
   route.reverse();
   const through=route.slice(0,-1),steps=through.length+1;
-  const danger=through.filter(id=>map.nodes[id].type==='danger').length;
-  const heal=through.filter(id=>map.nodes[id].type==='healing').length;
-  const lucky=through.filter(id=>map.nodes[id].type==='lucky').length;
-  detail[choices[i]]={steps,danger,heal,lucky};
+  const counts={danger:0,sword:0,healing:0,lucky:0};
+  for(const id of through){
+   const type=map.nodes[id].type;
+   if(Object.hasOwn(counts,type))counts[type]++;
+  }
+  detail[choices[i]]={steps,counts};
  }
  const fastest=Math.min(...Object.values(detail).filter(Boolean).map(x=>x.steps));
  const result=Object.fromEntries(choices.map(id=>{
   const d=detail[id];if(!d)return[id,null];
-  const name=d.steps===fastest?'สั้น':'อ้อม';
-  const effect=d.danger?'มีอันตราย':d.heal&&d.lucky?'ฮีล/ดาว':d.heal?'มีฮีล':d.lucky?'มีดาว':'ปกติ';
-  return[id,name+' '+d.steps+' ช่อง • '+effect];
+  const longer=d.steps>fastest;
+  const effects=Object.entries({danger:'อันตราย',sword:'ดาบ',healing:'ฮีล',lucky:'ดาว'})
+   .filter(([type])=>d.counts[type]).map(([type,name])=>name+' '+d.counts[type]);
+  return[id,{title:'ขั้นต่ำ '+d.steps+' ก้าวถึงจุดร่วม'+(longer?' (+'+(d.steps-fastest)+')':''),
+   effects:effects.join(' • ')||'ช่องเดิน'}];
  }));
  cache.set(from,result);return result;
 }
@@ -564,23 +590,28 @@ function nodes(g,s){
  const edgeVisible=(a,b)=>Math.max(a.x,b.x)>=c.x-halfW&&
    Math.min(a.x,b.x)<=c.x+halfW&&Math.max(a.y,b.y)>=c.y-halfH&&
    Math.min(a.y,b.y)<=c.y+halfH;
- for(const n of boardPaintIndex(s.map).nodeList)for(const id of n.nextNodes){const a=n.position,b=s.map.nodes[id].position;
+ const {signEdges,branchById,nodeList}=boardPaintIndex(s.map);
+ if(c.zoom>.55)for(const {a,b,from,to,sign:position} of signEdges){
   if(!edgeVisible(a,b))continue;
-  const branch=boardPaintIndex(s.map).branchById.get(id);
-  const isCanonicalMap=s.map.id==='winter-expedition';
-  const realLabel=isCanonicalMap&&n.nextNodes.length>1?decisionLabels(s.map,n.id)[id]:null;
+  const branch=branchById.get(to);
+  const sign=s.map.id==='winter-expedition'?decisionLabels(s.map,from)[to]:null;
   const tint=branch?.kind==='risky'?'#b78964':branch?'#6e9d91':'#5c8ea5';
   // Only actual directed edges receive directional arrows. Route signs say
   // what pads EXIST before convergence, not that a player will land on one.
-  if(c.zoom>.55&&(isCanonicalMap?realLabel:branch&&id===branch.nodeIds[0])){
-   const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1;
-   const x=(a.x+b.x)/2-dy/d*72,y=(a.y+b.y)/2+dx/d*72;
-   const wording=isCanonicalMap?realLabel:branch.kind==='risky'?'ลัด • เสี่ยง':'อ้อม • ฮีล / โชค';
-   box(g,x-72,y-11,144,22,6,'#edf9f8ed',tint);
-   label(g,wording,x,y,9,'#36596c','center',700,137);
+  if(sign||branch){
+   const {x,y,postX,postY}=position;
+   line(g,postX,postY,x,y,'#75604c',3);
+   if(sign){
+    box(g,x-SIGN_HALF_W,y-SIGN_HALF_H,2*SIGN_HALF_W,2*SIGN_HALF_H,6,'#edf9f8f5',tint);
+    label(g,sign.title,x,y-7,12,'#213e50','center',800,144);
+    label(g,sign.effects,x,y+7,10,'#36596c','center',650,144);
+   }else{
+    box(g,x-72,y-11,144,22,6,'#edf9f8ed',tint);
+    label(g,branch.kind==='risky'?'ลัด • เสี่ยง':'อ้อม • ฮีล / โชค',x,y,9,'#36596c','center',700,137);
+   }
   }
  }
- for(const n of Object.values(s.map.nodes)){
+ for(const n of nodeList){
   const {x,y}=n.position;
   if(!visible(x,y,75))continue;
   const owner=n.type==='sword'?s.players.find(p=>p.id===s.map.territories[n.territoryId]?.ownerId):null;
@@ -848,7 +879,11 @@ function hud(g,s){
  const p=active;
  if(s.phase==='overview'||s.camera.overview){
   label(g,'WINTER ISLANDS',30,footerY+18,14,'#ffe4a5');
-  label(g,(s.map.islands?.length||9)+' เกาะ • '+s.map.length+' ช่วง • เริ่มทอยลำดับอัตโนมัติใน 2 วินาที',30,footerY+40,10,'#b9d9e7','left',500,358);
+  const start=s.map.nodes[s.map.startId];
+  const distance=Number.isFinite(start?.longestRemainingSteps)?'ถึงเส้นชัย '+start.remainingSteps+'–'+start.longestRemainingSteps+' ก้าว':s.map.length+' ช่วง';
+  const islandCount=s.map.islands?.length;
+  label(g,(islandCount?islandCount+' เกาะ • ':'')+distance,30,footerY+40,12,'#b9d9e7','left',600,358);
+  if(s.phase==='overview')label(g,'เริ่มทอยลำดับอัตโนมัติใน 2 วินาที',30,footerY+56,10,'#b9d9e7','left',500,358);
   const legend=[['sword','ยึดพื้นที่'],['healing','ฟื้น HP'],['danger','อันตราย'],['lucky','ไอเทม']];
   legend.forEach(([type,name],i)=>{const x=410+i*135;circle(g,x,footerY+22,12,colors[type]);icon(g,type,x,footerY+22,type==='sword'?9:8);label(g,name,x,footerY+48,9,'#d6eaf2','center',600,100);});
  }else if(p){

@@ -1561,6 +1561,44 @@ test('Bots complete acute branch merges without steering backwards before the ch
  until(s,()=>p.currentNodeId==='n'+s.map.branches.find(b=>b.a===3).b,5);
  assert.equal(s.move?.remaining||0,0);
 });
+test('UFO bots confirm the intended highlight even when a tick crosses the target',()=>{
+ for(const dt of [1/60,.05,.1]){
+  const s=ready(3),[p,near,leader]=s.players;
+  p.isBot=true;p.worldPosition={x:400,y:400};I.add(p,'ufo');
+  near.currentNodeId='n1';near.worldPosition={x:490,y:400};
+  leader.currentNodeId='n2';leader.worldPosition={x:505,y:400};
+  for(let i=0;i<4/dt&&s.phase!=='effect';i++)P.update(s,dt);
+  assert.equal(s.effect?.kind,'ufo','UFO confirmed at dt='+dt);
+  assert.deepEqual(plain(s.effect.targets),[p.id,leader.id]);
+  assert.equal(near.currentNodeId,'n1','passing another highlight does not confirm it');
+ }
+});
+test('Bots plan the actual dice landing through forced lanes and respect sword ownership',()=>{
+ const exits={start:['danger','meadow'],danger:['court'],court:['finish'],
+  meadow:['rest'],rest:['m2'],m2:['m3'],m3:['m4'],m4:['finish'],finish:[]};
+ const nodes=Object.fromEntries(Object.entries(exits).map(([id,nextNodes])=>[id,{
+  id,nextNodes,previousNodes:[],type:'movement'
+ }]));
+ for(const n of Object.values(nodes))for(const to of n.nextNodes)nodes[to].previousNodes.push(n.id);
+ nodes.danger.type='danger';nodes.court.type='sword';nodes.court.territoryId='watch';
+ nodes.rest.type='healing';
+ const s={map:{nodes,finishId:'finish',territories:{watch:{ownerId:'rival'}}},
+  roundNumber:1,move:{kind:'walk',playerId:'bot',remaining:2}};
+ const p={id:'bot',currentNodeId:'start',hp:12};
+ assert.equal(B.chooseNext(s,p),'meadow','take the recovery detour over a lethal sword landing');
+ s.map.territories.watch.ownerId=p.id;
+ assert.equal(B.chooseNext(s,p),'danger','pass a skull to land safely on the owned court');
+ s.map.territories.watch.ownerId='rival';p.shieldTurns=1;p.shieldRound=1;
+ assert.equal(B.chooseNext(s,p),'danger','a current shield protects the landing');
+ p.shieldTurns=0;s.move.remaining=3;
+ assert.equal(B.chooseNext(s,p),'danger','reach FINISH this roll while passing both hazards');
+});
+test('Bomber bot releases A and confirms when the cursor starts exactly on its target',()=>{
+ const s=ready(2),[p,q]=s.players;p.isBot=true;I.add(p,'bomber');
+ p.worldPosition={x:400,y:400};q.worldPosition={...p.worldPosition};
+ until(s,()=>s.phase==='effect',3);
+ assert.equal(s.effect.kind,'bomber');assert.deepEqual(plain(s.effect.targets),[q.id]);
+});
 test('Bot recovers from failed UFO aim without a 12s forced roll',()=>{
  const s=ready(2,2790),p=s.players[0],q=s.players[1];
  p.isBot=true;p.item='ufo';q.currentNodeId='n10';

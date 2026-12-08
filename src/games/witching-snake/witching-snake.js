@@ -365,7 +365,9 @@ function artStar(g,p,t){
 }
 function draw(g,t,round,ps){
  const s=round.witchingSnake;if(!s)return;
- g.save();g.scale(960/s.w,540/s.h);artArena(g,s,t);
+ // Discard the prior frame before drawing opaque scenery and the original
+ // glowing trails; a deferred renderer must not accumulate earlier strokes.
+ g.save();g.clearRect(0,0,960,540);g.scale(960/s.w,540/s.h);artArena(g,s,t);
  for(const p of ps){
   const w=p.ws;if(!w||w.trail.length<2||(!w.alive&&w.fade<=0))continue;
   g.save();g.globalAlpha=w.alive?1:w.fade/.95;

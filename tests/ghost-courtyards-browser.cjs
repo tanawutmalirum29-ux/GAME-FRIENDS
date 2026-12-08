@@ -2,6 +2,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const playwright=require('playwright'),name=process.env.BOARD_BROWSER||'chromium';
+const {waitForSvgAssets}=require('./helpers/svg-readiness.cjs');
 const root=path.resolve(__dirname,'..'),out=process.env.GHOST_SCREENSHOTS||'/tmp/game-friends-board/ghost-courtyards';
 const hook='window.__ghostView={startRound,addLocal,returnToLobby,drawGame,updateRound,get round(){return round},get players(){return players}};requestAnimationFrame(animate);\n})();';
 const server=http.createServer((req,res)=>{
@@ -49,10 +50,21 @@ const server=http.createServer((req,res)=>{
     }
     __ghostView.drawGame(1.2);
    });
-   // Newly assigned hats recolor SVGs asynchronously. Wait for actual browser
-   // decode completion instead of asserting on an intermediate loading frame.
-   await page.waitForFunction(()=>__svgImages.filter(i=>i.src.startsWith('data:image/svg+xml'))
-     .every(i=>i.complete&&i.naturalWidth>0),null,{polling:50,timeout:5000});
+   // A newly assigned hat has an empty src until its master fetch resolves.
+   // Include the actual roster images so a data-URL-only snapshot cannot skip
+   // those pending fetches, then require decoding inside the same 5s deadline.
+   try{
+    await waitForSvgAssets(page,'__ghostView');
+   }catch(error){
+    const pending=await page.evaluate(()=>__svgImages.map((image,id)=>({image,id}))
+      .filter(({image})=>!image.complete||!image.naturalWidth)
+      .map(({image,id})=>({id,complete:image.complete,width:image.naturalWidth,
+       source:image.src.startsWith('data:')?decodeURIComponent(image.src).slice(0,400):image.src})));
+    console.error('GHOST pending assets '+name+' '+theme+' '+n+': '+JSON.stringify(pending));
+    throw error;
+   }
+   // RAF is disabled in this fixture; repaint the newly decoded costumes.
+   await page.evaluate(()=>__ghostView.drawGame(1.2));
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight),true,'HOST fits the screen');
    if(n===6||n===12){
     await page.locator('#arena').screenshot({path:path.join(out,`${name}-${theme}-${n}.png`)});
