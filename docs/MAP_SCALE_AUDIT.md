@@ -320,3 +320,27 @@ A same-page local WebKit A/B probe of SNOW BRAWL with four players measured
 from 3,207 / 971 ms to 75 / 62 ms. The 2048×2048 texture covers the measured
 3.0818 source-to-device density; artwork and 2880×1620 output dimensions remain
 unchanged. These diagnostic timings remain separate from the original CI gate.
+
+### 2026-12-08 — Complete WebKit preparation before the SVG readiness deadline
+
+On `357f7f4`, CI passed the previous CHICKENS and SNOW BRAWL performance failure
+points (up to 6 ms and 3 ms respectively), then timed out in the next SVG
+readiness check. The subsequent pending-state diagnostic was empty; that alone
+does not establish when readiness was reached. The exact five-second CI timeout
+was not reproduced locally. A one-CPU trace
+did show that pending canvas work delayed entry into the polling predicate:
+SNOW BRAWL preparation produced roughly 431–522 ms delays in several cases.
+
+The FARM fixture now completes WebKit's existing two draw/decode preparation
+passes with a one-pixel readback from the existing Host canvas before starting
+the five-second asset gate. This reads the full-resolution canvas without
+repainting or resizing it. In the instrumented version, the readback itself
+completed 349–421 ms of pending drawing and the following predicate started
+within 2–49 ms in the snow cases. The drain cost is reported separately when
+slow; it is not a frame-time improvement or an extended image-loading timeout.
+
+The original five warmup draws, 35 measured draws, 100 ms submission-time p95
+ceiling, 40 shrinking-island draws, image/surface allocation checks, state
+checks and 240-second suite deadline remain unchanged. Blank/failed SVGs still
+fail the strict five-second readiness gate. The readback is WebKit-only to
+preserve Chromium's existing acceleration behavior under repeated pixel reads.

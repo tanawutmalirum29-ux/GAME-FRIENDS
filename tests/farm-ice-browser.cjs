@@ -47,12 +47,22 @@ const server=http.createServer((req,res)=>{
   });
   for(const a of assets){assert.ok(a.visible>3000,a.kind+' has a visible body');assert.ok(a.colors>50,a.kind+' rasterizes its shading');}
   async function decode(){
-   await page.evaluate(async()=>{
+   const render=await page.evaluate(async finishRendering=>{
    for(let pass=0;pass<2;pass++){
     __farmView.drawGame(1.5);
     await Promise.all(__farmImages.filter(i=>i.src.startsWith('data:image/svg+xml')).map(i=>i.decode()));
    }
-   });
+   // WebKit may still have queued canvas work after the SVG decode promises
+   // resolve. Finish these preparation draws before starting the asset deadline.
+   let drainMs=0;
+   if(finishRendering){
+    const start=performance.now();
+    document.getElementById('arena').getContext('2d').getImageData(0,0,1,1);
+    drainMs=performance.now()-start;
+   }
+   return {drainMs,mode:__farmView.round?.mode,n:__farmView.players.length};
+   },name==='webkit');
+   if(render.drainMs>=100)console.log('FARM/ICE render completion '+name+' '+JSON.stringify(render));
    // Costume fetches can leave a newly added player's Image.src blank during
    // the two draw passes. Wait for the whole current roster, then repaint.
    try{await waitForSvgAssets(page,'__farmView');}
@@ -61,7 +71,7 @@ const server=http.createServer((req,res)=>{
      .filter(({image,state})=>!image.src||!image.complete||!image.naturalWidth||state?.error||state&&!state.decoded)
      .map(({image,id,state})=>({id,complete:image.complete,naturalWidth:image.naturalWidth,decoded:state?.decoded,error:state?.error,
       source:image.src.startsWith('data:')?decodeURIComponent(image.src).slice(0,400):image.src})));
-    console.error('FARM/ICE SVG readiness failure '+name+' '+JSON.stringify(pending));throw error;
+    console.error('FARM/ICE SVG readiness failure '+name+' '+JSON.stringify({mode:render.mode,n:render.n,pending}));throw error;
    }
    await page.evaluate(()=>{__farmView.renderLeaderboard();__farmView.drawGame(1.5);});
   }
